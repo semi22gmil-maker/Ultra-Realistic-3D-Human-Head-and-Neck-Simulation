@@ -23,7 +23,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -65,14 +65,43 @@ jobs:
         run: flutter pub get
 
       - name: Static analysis
-        run: flutter analyze --no-fatal-infos
+        run: |
+          set +e
+          OUT=$(flutter analyze --no-fatal-infos 2>&1)
+          STATUS=$?
+          echo "$OUT"
+          if [ $STATUS -ne 0 ]; then
+            echo "$OUT" | grep -E "error •|warning •|Error:|Target of URI" | head -n 30 | while IFS= read -r line; do
+              echo "::error::ANALYZE: $line"
+            done
+          fi
+          exit $STATUS
 
       - name: Run unit tests
-        run: flutter test
+        run: |
+          set +e
+          OUT=$(flutter test 2>&1)
+          STATUS=$?
+          echo "$OUT"
+          if [ $STATUS -ne 0 ]; then
+            echo "$OUT" | tail -n 30 | while IFS= read -r line; do
+              echo "::error::TEST: $line"
+            done
+          fi
+          exit $STATUS
 
       - name: Build Release APK
         run: |
-          flutter build apk --release
+          set +e
+          OUT=$(flutter build apk --release 2>&1)
+          STATUS=$?
+          echo "$OUT"
+          if [ $STATUS -ne 0 ]; then
+            echo "$OUT" | tail -n 35 | while IFS= read -r line; do
+              echo "::error::BUILD: $line"
+            done
+            exit $STATUS
+          fi
           cp build/app/outputs/flutter-apk/app-release.apk ../Smart-Wheelchair-3D-v2.0.0.apk
           ls -lh ../Smart-Wheelchair-3D-v2.0.0.apk
 

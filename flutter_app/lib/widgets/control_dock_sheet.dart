@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../core/theme/app_theme.dart';
 import '../models/motion_models.dart';
-import '../models/simulation_config.dart';
 import '../services/esp32_transport_service.dart';
 import '../services/head_kinematics_controller.dart';
 import '../services/mlkit_eye_head_tracker.dart';

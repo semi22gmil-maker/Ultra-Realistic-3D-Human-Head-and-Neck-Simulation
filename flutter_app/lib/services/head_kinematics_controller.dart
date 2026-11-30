@@ -18,7 +18,7 @@ class HeadKinematicsController extends ChangeNotifier {
 
   CalibrationOffset _calibration = const CalibrationOffset();
   SimulationConfig _config = const SimulationConfig();
-  WheelchairControlMode _controlMode = WheelchairControlMode.eyeOnly;
+  WheelchairControlMode _controlMode = WheelchairControlMode.fusedHeadEye;
   ControlSource _source = ControlSource.manual;
   EyeTrackingData _latestEyeData = EyeTrackingData.initial();
 

@@ -1,9 +1,11 @@
+import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_wheelchair_3d/models/esp32_config.dart';
 import 'package:smart_wheelchair_3d/models/head_mesh_model.dart';
 import 'package:smart_wheelchair_3d/models/motion_models.dart';
 import 'package:smart_wheelchair_3d/services/esp32_transport_service.dart';
 import 'package:smart_wheelchair_3d/services/head_kinematics_controller.dart';
+import 'package:smart_wheelchair_3d/services/mlkit_eye_head_tracker.dart';
 
 void main() {
   group('HeadKinematicsController — Unified Sign Convention & Arbitration', () {
@@ -162,6 +164,91 @@ void main() {
       for (int i = 0; i < mesh.triangles.length; i++) {
         expect(mesh.triangles[i], inInclusiveRange(0, mesh.vertexCount - 1));
       }
+    });
+  });
+
+  group('MlKitEyeHeadTracker — Android YUV_420_888 to NV21 & Rotation', () {
+    test('Converts padded 3-plane YUV_420_888 into tightly packed NV21', () {
+      // 4x2 image with padded yRowStride = 6 and semi-planar uvPixelStride = 2
+      final yBytes = Uint8List.fromList([
+        10, 20, 30, 40, 0, 0, // row 0 + 2 padding bytes
+        50, 60, 70, 80, 0, 0, // row 1 + 2 padding bytes
+      ]);
+      final uBytes = Uint8List.fromList([100, 99, 110, 99]); // stride=2 -> U=[100, 110]
+      final vBytes = Uint8List.fromList([200, 88, 210, 88]); // stride=2 -> V=[200, 210]
+
+      final nv21 = MlKitEyeHeadTracker.convertYuv420PlanesToNv21(
+        width: 4,
+        height: 2,
+        yBytes: yBytes,
+        yRowStride: 6,
+        yPixelStride: 1,
+        uBytes: uBytes,
+        uRowStride: 4,
+        uPixelStride: 2,
+        vBytes: vBytes,
+        vRowStride: 4,
+        vPixelStride: 2,
+      );
+
+      // Total NV21 = 4*2 Y + (4/2)*(2/2)*2 VU = 8 + 4 = 12 bytes
+      expect(nv21.length, 12);
+      expect(nv21.sublist(0, 8), [10, 20, 30, 40, 50, 60, 70, 80]);
+      // Interleaved V, U pairs
+      expect(nv21.sublist(8, 12), [200, 100, 210, 110]);
+    });
+
+    test('Maps upright ML Kit coordinates back to sensor coordinates accurately', () {
+      // Sensor 640x480 rotated 270° CW (front Android camera portrait)
+      expect(
+        MlKitEyeHeadTracker.unrotateToSensor(0, 0, 640, 480, 270),
+        (639, 0),
+      );
+      expect(
+        MlKitEyeHeadTracker.unrotateToSensor(0, 639, 640, 480, 270),
+        (0, 0),
+      );
+      expect(
+        MlKitEyeHeadTracker.unrotateToSensor(479, 639, 640, 480, 270),
+        (0, 479),
+      );
+      // 90° CW
+      expect(
+        MlKitEyeHeadTracker.unrotateToSensor(0, 0, 640, 480, 90),
+        (0, 479),
+      );
+    });
+
+    test('Default fusedHeadEye mode moves 3D head and eye gaze immediately', () {
+      final ctrl = HeadKinematicsController();
+      expect(ctrl.controlMode, WheelchairControlMode.fusedHeadEye);
+
+      ctrl.ingestTrackingData(
+        EyeTrackingData(
+          direction: WheelchairCommand.right,
+          command: WheelchairCommand.right,
+          eyeCommand: WheelchairCommand.right,
+          headCommand: WheelchairCommand.forward,
+          gazeX: 0.75,
+          gazeY: -0.1,
+          eyeOpen: true,
+          eyeOpenness: 92,
+          headPitch: 18.0,
+          headRoll: 8.0,
+          headYaw: 15.0,
+          source: ControlSource.mlKitCamera,
+          timestampMs: DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+
+      for (int i = 0; i < 40; i++) {
+        ctrl.stepAnimation(0.016);
+      }
+
+      expect(ctrl.motionData.pitch, greaterThan(10.0));
+      expect(ctrl.smoothGazeX, greaterThan(0.5));
+      expect(ctrl.motionData.command, WheelchairCommand.right);
+      ctrl.dispose();
     });
   });
 }

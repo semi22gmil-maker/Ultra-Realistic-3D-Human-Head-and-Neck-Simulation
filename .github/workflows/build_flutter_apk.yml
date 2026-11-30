@@ -102,27 +102,27 @@ jobs:
             done
             exit $STATUS
           fi
-          cp build/app/outputs/flutter-apk/app-release.apk ../Smart-Wheelchair-3D-v2.0.0.apk
-          ls -lh ../Smart-Wheelchair-3D-v2.0.0.apk
+          cp build/app/outputs/flutter-apk/app-release.apk ../Smart-Wheelchair-3D-v2.1.0.apk
+          ls -lh ../Smart-Wheelchair-3D-v2.1.0.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Smart-Wheelchair-3D-APK
-          path: Smart-Wheelchair-3D-v2.0.0.apk
+          name: Smart-Wheelchair-3D-APK-v2.1.0
+          path: Smart-Wheelchair-3D-v2.1.0.apk
           retention-days: 30
 
       - name: Publish Direct Download APK Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v2.0.0-flutter"
+          TAG="v2.1.0-flutter"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" ../Smart-Wheelchair-3D-v2.0.0.apk --clobber
+            gh release upload "$TAG" ../Smart-Wheelchair-3D-v2.1.0.apk --clobber
           else
-            gh release create "$TAG" ../Smart-Wheelchair-3D-v2.0.0.apk \
+            gh release create "$TAG" ../Smart-Wheelchair-3D-v2.1.0.apk \
               --target "${{ github.ref_name }}" \
-              --title "Smart Wheelchair 3D — Flutter Android App (v2.0.0)" \
-              --notes "نسخة Android الجاهزة للتثبيت المباشر (APK) لتطبيق الكرسي المتحرك الذكي ثلاثي الأبعاد مع تتبع العين والرأس عبر Google ML Kit والاتصال بمتحكم ESP32 عبر Wi-Fi و Bluetooth BLE." \
+              --title "Smart Wheelchair 3D — Flutter Android App (v2.1.0)" \
+              --notes "الإصدار v2.1.0: إصلاح جذري لتتبع بؤبؤ العين وحركة الرأس على جميع أجهزة Android عبر محوّل YUV_420_888 إلى NV21، تحسين دقة اكتشاف البؤبؤ بالرسم المباشر فوق معاينة الكاميرا (Face Box + Eye Contours + Pupil Crosshairs)، وتفعيل الوضع الهجين افتراضياً لاستجابة فورية للمجسم ثلاثي الأبعاد." \
               --prerelease
           fi

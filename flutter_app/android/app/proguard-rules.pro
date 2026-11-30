@@ -33,8 +33,9 @@
 -keep class com.google_mlkit_commons.** { *; }
 -keep class com.google_mlkit_face_detection.** { *; }
 
-# 4. Keep Flutter Camera & Bluetooth BLE plugin reflection/JNI classes
+# 4. Keep Flutter Camera (Camera2 & CameraX) and Bluetooth BLE plugin classes
 -keep class io.flutter.plugins.camera.** { *; }
+-keep class io.flutter.plugins.camerax.** { *; }
 -keep class com.lib.flutter_blue_plus.** { *; }
 
 # 5. Keep native JNI methods intact across all classes

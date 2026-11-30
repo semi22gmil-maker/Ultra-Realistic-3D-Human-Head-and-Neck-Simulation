@@ -171,20 +171,28 @@ jobs:
                           is_whole_class = not line.endswith(":")
                           current_cls = line.rstrip(":")
                           if is_whole_class and (
-                              "Registrar" in current_cls
-                              or current_cls.startswith((
+                              current_cls.startswith((
                                   "com.google.mlkit.",
                                   "com.google_mlkit_commons.",
                                   "com.google_mlkit_face_detection.",
+                                  "com.google.firebase.components.",
                               ))
+                              or (
+                                  current_cls.endswith("Registrar")
+                                  and not current_cls.endswith("PigeonProxyApiRegistrar")
+                              )
                           ):
                               stripped_mlkit_classes.append(current_cls)
                       elif "public void <init>()" in line or "public <init>()" in line:
-                          if "Registrar" in current_cls or current_cls.startswith((
+                          if current_cls.startswith((
                               "com.google.mlkit.",
                               "com.google_mlkit_commons.",
                               "com.google_mlkit_face_detection.",
-                          )):
+                              "com.google.firebase.components.",
+                          )) or (
+                              current_cls.endswith("Registrar")
+                              and not current_cls.endswith("PigeonProxyApiRegistrar")
+                          ):
                               stripped_registrars.append(current_cls)
 
               if stripped_registrars:

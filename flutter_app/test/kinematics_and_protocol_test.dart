@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_wheelchair_3d/models/esp32_config.dart';
@@ -249,6 +250,18 @@ void main() {
       expect(ctrl.smoothGazeX, greaterThan(0.5));
       expect(ctrl.motionData.command, WheelchairCommand.right);
       ctrl.dispose();
+    });
+
+    test('Android R8 proguard-rules.pro preserves ML Kit ComponentRegistrars', () {
+      final file = File('android/app/proguard-rules.pro');
+      expect(file.existsSync(), isTrue);
+      final rules = file.readAsStringSync();
+      expect(rules, contains('com.google.firebase.components.ComponentRegistrar'));
+      expect(rules, contains('public <init>();'));
+      expect(rules, contains('-keep class com.google.mlkit.**'));
+      expect(rules, contains('-keep class com.google.android.gms.internal.mlkit_vision_face'));
+      expect(rules, contains('-keep class com.google_mlkit_commons.**'));
+      expect(rules, contains('-keep class com.google_mlkit_face_detection.**'));
     });
   });
 }

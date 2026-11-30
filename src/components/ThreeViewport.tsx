@@ -36,22 +36,18 @@ export const ThreeViewport: React.FC<ThreeViewportProps> = ({
   const rightEyelidRef = useRef<THREE.Mesh | null>(null);
   const leftGazeRayRef = useRef<THREE.Line | null>(null);
   const rightGazeRayRef = useRef<THREE.Line | null>(null);
-  const skeletonRef = useRef<THREE.Skeleton | null>(null);
   const neckBoneRef = useRef<THREE.Bone | null>(null);
   const headBoneRef = useRef<THREE.Bone | null>(null);
   const activeMeshRef = useRef<THREE.Mesh | THREE.SkinnedMesh | null>(null);
   const wireframeMeshRef = useRef<THREE.Mesh | THREE.SkinnedMesh | null>(null);
-  const cervicalGuideLineRef = useRef<THREE.Line | null>(null);
 
   // State
   const [loading, setLoading] = useState(true);
   const [loadingProgress, setLoadingProgress] = useState('Initializing 3D Engine...');
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [isSoftwareGlState, setIsSoftwareGlState] = useState(false);
 
   // Animation & FPS measurement
   const frameIdRef = useRef<number>(0);
-  const lastTimeRef = useRef<number>(performance.now());
   const fpsFramesRef = useRef<number>(0);
   const fpsTimeRef = useRef<number>(performance.now());
 
@@ -75,7 +71,6 @@ export const ThreeViewport: React.FC<ThreeViewportProps> = ({
       gl.getExtension('WEBGL_lose_context')?.loseContext();
       return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
     })();
-    setIsSoftwareGlState(isSoftwareGl);
 
     // 2. Setup Scene
     const scene = new THREE.Scene();
@@ -446,13 +441,10 @@ export const ThreeViewport: React.FC<ThreeViewportProps> = ({
         }
       });
     } else {
-      // Mesh without skeleton: convert to organic anatomical SkinnedMesh with cervical spine articulation!
+      // Mesh without skeleton: mount inside dual-pivot anatomical cervical & cranial hierarchy
       const rawGeo = (targetMesh as THREE.Mesh).geometry.clone();
       rawGeo.computeBoundingBox();
       const bbox = rawGeo.boundingBox!;
-      const yMin = bbox.min.y;
-      const yMax = bbox.max.y;
-      const height = yMax - yMin;
 
       // Center geometry horizontally and vertically around cervical baseline
       const center = new THREE.Vector3();
@@ -468,47 +460,6 @@ export const ThreeViewport: React.FC<ThreeViewportProps> = ({
       const pos = rawGeo.attributes.position;
       vertexCount = pos.count;
       triangleCount = rawGeo.index ? rawGeo.index.count / 3 : vertexCount / 3;
-
-      // Add skinIndex and skinWeight buffers for 3 cervical bones:
-      // Bone 0: C7 (Torso/base of neck - static)
-      // Bone 1: C4 (Mid-cervical spine - flexes)
-      // Bone 2: C1/Cranium (Head & skull - primary tilt & nod)
-      const skinIndices: number[] = [];
-      const skinWeights: number[] = [];
-
-      for (let i = 0; i < pos.count; i++) {
-        const y = pos.getY(i);
-        // Normalized height from 0.0 (base of neck) to 1.0 (top of skull)
-        const ny = Math.max(0, Math.min(1, (y - cyMin) / cyHeight));
-
-        let w0 = 0; // Base C7
-        let w1 = 0; // Mid C4
-        let w2 = 0; // Skull C1
-
-        if (ny < 0.28) {
-          // Base of neck
-          const t = ny / 0.28;
-          w0 = 1.0 - t;
-          w1 = t;
-          w2 = 0;
-        } else if (ny < 0.60) {
-          // Mid-neck transition to jaw
-          const t = (ny - 0.28) / (0.60 - 0.28);
-          w0 = 0;
-          w1 = 1.0 - t;
-          w2 = t;
-        } else {
-          // Head, face, jaw, ears, eyes, cranium
-          w0 = 0;
-          w1 = 0;
-          w2 = 1.0;
-        }
-
-        // Normalize weights to sum to 1.0
-        const sum = w0 + w1 + w2 || 1.0;
-        skinIndices.push(0, 1, 2, 0);
-        skinWeights.push(w0 / sum, w1 / sum, w2 / sum, 0);
-      }
 
       // Build Anatomical Cervical & Cranial Pivot Hierarchy
       const cervicalPivot = new THREE.Group();
@@ -682,7 +633,7 @@ export const ThreeViewport: React.FC<ThreeViewportProps> = ({
       source,
       vertices: vertexCount,
       triangles: Math.round(triangleCount),
-      hasBones: foundBones.length >= 2 || true,
+      hasBones: foundBones.length >= 2,
       boneList: boneNames
     });
   };

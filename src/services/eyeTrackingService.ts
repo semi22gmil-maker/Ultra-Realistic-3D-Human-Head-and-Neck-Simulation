@@ -13,7 +13,7 @@ class EyeTrackingService {
     source: 'python_opencv'
   };
 
-  private controlMode: WheelchairControlMode = 'fused_head_eye';
+  private controlMode: WheelchairControlMode = 'eye_only';
   private listeners: Set<EyeDataListener> = new Set();
   private eventSource: EventSource | null = null;
   private isConnectedToPython = false;

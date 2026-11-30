@@ -140,7 +140,7 @@ export const OutboundDataView: React.FC = () => {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-cyan-400" />
-              <span className="text-xs font-bold text-white">المحرك الأيسر (Left Motor - ENA)</span>
+              <span className="text-xs font-bold text-white">المحرك الأيسر (Left Motor - ENB)</span>
             </div>
             <span className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded border ${
               motorState.leftDir === 'FWD' ? 'bg-emerald-950 border-emerald-500 text-emerald-300' :
@@ -175,7 +175,7 @@ export const OutboundDataView: React.FC = () => {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-cyan-400" />
-              <span className="text-xs font-bold text-white">المحرك الأيمن (Right Motor - ENB)</span>
+              <span className="text-xs font-bold text-white">المحرك الأيمن (Right Motor - ENA)</span>
             </div>
             <span className={`text-[11px] font-mono font-bold px-2 py-0.5 rounded border ${
               motorState.rightDir === 'FWD' ? 'bg-emerald-950 border-emerald-500 text-emerald-300' :

@@ -1,0 +1,128 @@
+name: Build Flutter Android APK
+
+on:
+  push:
+    paths:
+      - 'flutter_app/**'
+      - '.github/workflows/build_flutter_apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Analyze, Test & Build Release APK
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: flutter_app
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Scaffold Android Gradle project & preserve AndroidManifest
+        run: |
+          cp android/app/src/main/AndroidManifest.xml /tmp/AndroidManifest.backup.xml
+          flutter create . --platforms=android --org com.smartwheelchair.app --project-name smart_wheelchair_3d
+          cp /tmp/AndroidManifest.backup.xml android/app/src/main/AndroidManifest.xml
+          rm -f test/widget_test.dart
+
+          # Ensure minSdk >= 21 without downgrading newer Flutter SDK defaults
+          python3 - <<'PY'
+          import os, re
+          if os.path.exists('android/app/build.gradle.kts'):
+              with open('android/app/build.gradle.kts', 'r', encoding='utf-8') as f:
+                  s = f.read()
+              s = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = maxOf(21, flutter.minSdkVersion)', s)
+              with open('android/app/build.gradle.kts', 'w', encoding='utf-8') as f:
+                  f.write(s)
+              print("Patched build.gradle.kts")
+          if os.path.exists('android/app/build.gradle'):
+              with open('android/app/build.gradle', 'r', encoding='utf-8') as f:
+                  s = f.read()
+              s = re.sub(r'minSdkVersion\s+flutter\.minSdkVersion', 'minSdkVersion Math.max(21, flutter.minSdkVersion)', s)
+              s = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = Math.max(21, flutter.minSdkVersion)', s)
+              with open('android/app/build.gradle', 'w', encoding='utf-8') as f:
+                  f.write(s)
+              print("Patched build.gradle")
+          PY
+
+      - name: Install Flutter packages
+        run: flutter pub get
+
+      - name: Static analysis
+        run: |
+          set +e
+          OUT=$(flutter analyze --no-fatal-infos 2>&1)
+          STATUS=$?
+          echo "$OUT"
+          if [ $STATUS -ne 0 ]; then
+            echo "$OUT" | grep -E "error •|warning •|Error:|Target of URI" | head -n 30 | while IFS= read -r line; do
+              echo "::error::ANALYZE: $line"
+            done
+          fi
+          exit $STATUS
+
+      - name: Run unit tests
+        run: |
+          set +e
+          OUT=$(flutter test 2>&1)
+          STATUS=$?
+          echo "$OUT"
+          if [ $STATUS -ne 0 ]; then
+            echo "$OUT" | tail -n 30 | while IFS= read -r line; do
+              echo "::error::TEST: $line"
+            done
+          fi
+          exit $STATUS
+
+      - name: Build Release APK
+        run: |
+          set +e
+          OUT=$(flutter build apk --release 2>&1)
+          STATUS=$?
+          echo "$OUT"
+          if [ $STATUS -ne 0 ]; then
+            echo "$OUT" | tail -n 35 | while IFS= read -r line; do
+              echo "::error::BUILD: $line"
+            done
+            exit $STATUS
+          fi
+          cp build/app/outputs/flutter-apk/app-release.apk ../Smart-Wheelchair-3D-v2.0.0.apk
+          ls -lh ../Smart-Wheelchair-3D-v2.0.0.apk
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Smart-Wheelchair-3D-APK
+          path: Smart-Wheelchair-3D-v2.0.0.apk
+          retention-days: 30
+
+      - name: Publish Direct Download APK Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v2.0.0-flutter"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ../Smart-Wheelchair-3D-v2.0.0.apk --clobber
+          else
+            gh release create "$TAG" ../Smart-Wheelchair-3D-v2.0.0.apk \
+              --target "${{ github.ref_name }}" \
+              --title "Smart Wheelchair 3D — Flutter Android App (v2.0.0)" \
+              --notes "نسخة Android الجاهزة للتثبيت المباشر (APK) لتطبيق الكرسي المتحرك الذكي ثلاثي الأبعاد مع تتبع العين والرأس عبر Google ML Kit والاتصال بمتحكم ESP32 عبر Wi-Fi و Bluetooth BLE." \
+              --prerelease
+          fi

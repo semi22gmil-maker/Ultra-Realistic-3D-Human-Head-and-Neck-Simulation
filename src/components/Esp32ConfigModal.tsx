@@ -202,7 +202,7 @@ export const Esp32ConfigModal: React.FC<Esp32ConfigModalProps> = ({ isOpen, onCl
                 : 'border-transparent text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            <span>🐍 كود بايثون الذكي (MediaPipe)</span>
+            <span>🐍 كود بايثون (OpenCV + Async)</span>
           </button>
         </div>
 
@@ -495,7 +495,7 @@ export const Esp32ConfigModal: React.FC<Esp32ConfigModalProps> = ({ isOpen, onCl
 
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs font-mono" dir="ltr">
                   <div>
-                    <label className="text-[11px] text-zinc-400 block mb-1">Left PWM (ENA)</label>
+                    <label className="text-[11px] text-zinc-400 block mb-1">Left PWM (ENB)</label>
                     <input
                       type="number"
                       value={config.pinMotorL_PWM}
@@ -505,7 +505,7 @@ export const Esp32ConfigModal: React.FC<Esp32ConfigModalProps> = ({ isOpen, onCl
                   </div>
 
                   <div>
-                    <label className="text-[11px] text-zinc-400 block mb-1">Left DIR 1 (IN1)</label>
+                    <label className="text-[11px] text-zinc-400 block mb-1">Left DIR 1 (IN3)</label>
                     <input
                       type="number"
                       value={config.pinMotorL_DIR1}
@@ -515,7 +515,7 @@ export const Esp32ConfigModal: React.FC<Esp32ConfigModalProps> = ({ isOpen, onCl
                   </div>
 
                   <div>
-                    <label className="text-[11px] text-zinc-400 block mb-1">Left DIR 2 (IN2)</label>
+                    <label className="text-[11px] text-zinc-400 block mb-1">Left DIR 2 (IN4)</label>
                     <input
                       type="number"
                       value={config.pinMotorL_DIR2}
@@ -525,7 +525,7 @@ export const Esp32ConfigModal: React.FC<Esp32ConfigModalProps> = ({ isOpen, onCl
                   </div>
 
                   <div>
-                    <label className="text-[11px] text-zinc-400 block mb-1">Right PWM (ENB)</label>
+                    <label className="text-[11px] text-zinc-400 block mb-1">Right PWM (ENA)</label>
                     <input
                       type="number"
                       value={config.pinMotorR_PWM}
@@ -535,7 +535,7 @@ export const Esp32ConfigModal: React.FC<Esp32ConfigModalProps> = ({ isOpen, onCl
                   </div>
 
                   <div>
-                    <label className="text-[11px] text-zinc-400 block mb-1">Right DIR 1 (IN3)</label>
+                    <label className="text-[11px] text-zinc-400 block mb-1">Right DIR 1 (IN1)</label>
                     <input
                       type="number"
                       value={config.pinMotorR_DIR1}
@@ -545,7 +545,7 @@ export const Esp32ConfigModal: React.FC<Esp32ConfigModalProps> = ({ isOpen, onCl
                   </div>
 
                   <div>
-                    <label className="text-[11px] text-zinc-400 block mb-1">Right DIR 2 (IN4)</label>
+                    <label className="text-[11px] text-zinc-400 block mb-1">Right DIR 2 (IN2)</label>
                     <input
                       type="number"
                       value={config.pinMotorR_DIR2}
@@ -658,35 +658,33 @@ export const Esp32ConfigModal: React.FC<Esp32ConfigModalProps> = ({ isOpen, onCl
             </div>
           )}
 
-          {/* TAB 5: Python MediaPipe & ESP32 Dual Stream Controller Script */}
+          {/* TAB 5: Python OpenCV Non-Blocking Eye & Head Tracker */}
           {activeTab === 'python' && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h3 className="text-xs font-bold text-white flex items-center gap-2">
-                    <span>كود بايثون للتحكم الذكي وتتبع العين والرأس (MediaPipe + WebSocket)</span>
+                    <span>كود بايثون للتحكم الذكي وتتبع العين والرأس (OpenCV + Async Relay)</span>
                     <span className="text-[10px] bg-emerald-950 border border-emerald-500/50 text-emerald-300 px-2 py-0.5 rounded font-mono">
-                      جاهز ومعدل
+                      متطابق مع eye_tracker.py
                     </span>
                   </h3>
                   <p className="text-[11px] text-zinc-400">
-                    كود كامل ومعدل يربط الكاميرا وحركة الوجه مع متحكم ESP32 (IP: <span className="text-cyan-300 font-mono">{config.wifiIp}</span>) ومع محاكي الويب 3D في وقت واحد
+                    يتتبع بؤبؤ العين وحركة الرأس بقنوات منفصلة ويرسل البيانات عبر خيط خلفي غير حاجب إلى السيرفر (ومنه لـ ESP32 على {config.wifiIp})
                   </p>
                 </div>
 
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => {
-                      const codeText = `# تشغيل الكود المحدث
-# راجع ملف: eye_tracker.py أو wheelchair_control.py
-# تم تحديثه بالكامل في المشروع`;
-                      navigator.clipboard.writeText(document.getElementById('python-script-box')?.innerText || codeText);
+                      const fallbackText = `python eye_tracker.py --api ${window.location.origin}/api/eye-tracking`;
+                      navigator.clipboard.writeText(document.getElementById('python-script-box')?.innerText || fallbackText);
                       setCopiedPythonCode(true);
                       setTimeout(() => setCopiedPythonCode(false), 3000);
                     }}
                     className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-4 py-2 rounded-xl flex items-center gap-1.5 shadow-glow-emerald transition-all"
                   >
-                    {copiedPythonCode ? '✓ تم النسخ بنجاح' : '📋 نسخ كود Python كاملاً'}
+                    {copiedPythonCode ? '✓ تم النسخ بنجاح' : '📋 نسخ أوامر التشغيل'}
                   </button>
                 </div>
               </div>
@@ -695,231 +693,54 @@ export const Esp32ConfigModal: React.FC<Esp32ConfigModalProps> = ({ isOpen, onCl
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
                 <div className="bg-zinc-900/80 border border-zinc-800 rounded-xl p-3 flex flex-col gap-1">
                   <div className="flex items-center gap-2 text-cyan-400 font-bold">
-                    <span>🛡️</span>
-                    <span>منع انهيار ESP32</span>
+                    <span>⚡</span>
+                    <span>بث خلفي غير حاجب</span>
                   </div>
                   <p className="text-[11px] text-zinc-400">
-                    تم إيقاف الإرسال العشوائي بكل فريم (60Hz) واستبداله بإرسال فوري عند تغير الأمر ونبض هادئ (4Hz) لمنع امتلاء ذاكرة ESP32.
+                    تم نقل طلبات HTTP إلى خيط خلفي (AsyncSimulationSender) حتى لا يتجمد الفيديو أبداً عند انقطاع السيرفر.
                   </p>
                 </div>
 
                 <div className="bg-zinc-900/80 border border-zinc-800 rounded-xl p-3 flex flex-col gap-1">
                   <div className="flex items-center gap-2 text-emerald-400 font-bold">
-                    <span>👁️</span>
-                    <span>كشف الرمش الموثوق (EAR)</span>
+                    <span>🎯</span>
+                    <span>معايرة دقيقة ووضع هجين سليم</span>
                   </div>
                   <p className="text-[11px] text-zinc-400">
-                    استبدال شرط البكسل الثابت العشوائي بحساب Eye Aspect Ratio الهندسي الذي يعمل بدقة مهما كانت مسافة المستخدم عن الكاميرا.
+                    إصلاح حساب المعايرة [c] باستخدام مركز العين الفعلي وإرسال الأمر الهجين active_cmd بدقة مع توحيد إشارة Pitch.
                   </p>
                 </div>
 
                 <div className="bg-zinc-900/80 border border-zinc-800 rounded-xl p-3 flex flex-col gap-1">
                   <div className="flex items-center gap-2 text-amber-400 font-bold">
-                    <span>🔄</span>
-                    <span>إعادة اتصال وبث مزدوج</span>
+                    <span>🛡️</span>
+                    <span>فرملة أمان حيوية فورية</span>
                   </div>
                   <p className="text-[11px] text-zinc-400">
-                    خيط اتصال خلفي يستعيد الاتصال بـ ESP32 تلقائياً دون تجميد الفيديو، ويبث الحركة إلى المحاكي ثلاثي الأبعاد في الشاشة.
+                    إغلاق العينين يرسل أمراً فورياً بالتوقف (STOP) ويلغي أي حركة للكرسي مع حماية مزدوجة في السيرفر والـ ESP32.
                   </p>
                 </div>
               </div>
 
-              {/* Python Code Block */}
-              <div 
+              {/* Quick Start & Script Info */}
+              <div
                 id="python-script-box"
-                className="bg-zinc-950 border border-zinc-800 rounded-xl p-4 overflow-x-auto max-h-[340px] text-left font-mono text-[11px] text-emerald-300/90 leading-relaxed" 
+                className="bg-zinc-950 border border-zinc-800 rounded-xl p-4 overflow-x-auto text-left font-mono text-[11px] text-emerald-300/90 leading-relaxed"
                 dir="ltr"
               >
-                <pre>{`"""
-========================================================================================
-نظام تتبع حركة الرأس والعين المتقدم بواسطة MediaPipe + OpenCV والتحكم بالكرسي المتحرك ESP32
-Advanced MediaPipe + OpenCV Eye & Head Tracking for ESP32 Smart Wheelchair & 3D Simulation
-========================================================================================
-"""
-import sys, os, time, math, json, threading, queue, urllib.request
-import cv2, numpy as np, mediapipe as mp
+                <pre>{`# 1. تثبيت الاعتماديات الخفيفة (OpenCV + NumPy فقط بدون ملفات ضخمة)
+pip install -r requirements.txt
 
-try:
-    import websockets, asyncio
-    HAS_WEBSOCKETS = True
-except ImportError:
-    HAS_WEBSOCKETS = False
+# 2. تشغيل نظام التتبع المتصل بسيرفر المحاكاة المحلي
+python eye_tracker.py
 
-# ====== [1] إعدادات الاتصال والسرعة ======
-ESP32_IP = "${config.wifiIp}"           # عنوان IP الخاص بـ ESP32
-WS_URL = f"ws://{ESP32_IP}:81/"           # منفذ WebSocket
-SIMULATION_API = "http://localhost:3000/api/eye-tracking"
-SPEED = 20                               # سرعة الكرسي (20% للأمان)
-HEARTBEAT_INTERVAL = 0.25                # إرسال نبضة كل 250 ميلي ثانية
+# 3. أو تحديد عنوان السيرفر ورقم الكاميرا يدوياً
+python eye_tracker.py --api http://localhost:3000/api/eye-tracking --camera 0
 
-# ====== [2] كاشف الوجه الشامل (يدعم MediaPipe الحديثة Tasks API والقديمة) ======
-try:
-    from mediapipe.tasks import python as mp_python
-    from mediapipe.tasks.python import vision as mp_vision
-    import mediapipe as mp
-    options = mp_vision.FaceLandmarkerOptions(
-        base_options=mp_python.BaseOptions(model_asset_path='face_landmarker.task'),
-        num_faces=1, min_face_detection_confidence=0.5
-    )
-    detector = mp_vision.FaceLandmarker.create_from_options(options)
-    class FaceMeshShim:
-        def process(self, rgb):
-            res = detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb))
-            if res.face_landmarks and len(res.face_landmarks) > 0:
-                class _L: landmark = res.face_landmarks[0]
-                class _R: multi_face_landmarks = [_L()]
-                return _R()
-            class _E: multi_face_landmarks = None
-            return _E()
-    face_mesh = FaceMeshShim()
-except Exception:
-    import mediapipe as mp
-    face_mesh = getattr(mp, 'solutions', mp).face_mesh.FaceMesh(max_num_faces=1, refine_landmarks=True)
-
-LEFT_IRIS = [474, 475, 476, 477]
-RIGHT_IRIS = [469, 470, 471, 472]
-LEFT_EYE_CORNERS = (33, 133)
-RIGHT_EYE_CORNERS = (362, 263)
-LEFT_EYE_LIDS = (159, 145)
-RIGHT_EYE_LIDS = (386, 374)
-
-class Esp32Client:
-    def __init__(self, url):
-        self.url = url
-        self.cmd_queue = queue.Queue(maxsize=10)
-        self.is_connected = False
-        self.last_sent_cmd = None
-        self.last_sent_time = 0.0
-        if HAS_WEBSOCKETS:
-            self.thread = threading.Thread(target=self._run, daemon=True)
-            self.thread.start()
-
-    def _run(self):
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        loop.run_until_complete(self._loop())
-
-    async def _loop(self):
-        while True:
-            try:
-                async with websockets.connect(self.url, ping_interval=5, ping_timeout=4) as ws:
-                    self.is_connected = True
-                    print(f"\\n[ESP32] ✓ تم الاتصال بـ ESP32: {self.url}")
-                    while True:
-                        try:
-                            item = await asyncio.wait_for(
-                                asyncio.get_event_loop().run_in_executor(None, self._get_cmd), timeout=0.1
-                            )
-                            if item: await ws.send(json.dumps(item))
-                        except asyncio.TimeoutError: continue
-            except Exception:
-                self.is_connected = False
-                await asyncio.sleep(2.5)
-
-    def _get_cmd(self):
-        try: return self.cmd_queue.get(timeout=0.1)
-        except queue.Empty: return None
-
-    def send(self, direction, speed):
-        now = time.time()
-        if (direction != self.last_sent_cmd) or (now - self.last_sent_time >= HEARTBEAT_INTERVAL):
-            if self.cmd_queue.full():
-                try: self.cmd_queue.get_nowait()
-                except queue.Empty: pass
-            self.cmd_queue.put({"dir": direction, "speed": int(speed)})
-            self.last_sent_cmd = direction
-            self.last_sent_time = now
-
-esp32 = Esp32Client(WS_URL)
-
-def send_to_sim(direction, gaze_x, gaze_y, eye_open, openness, pitch, roll, yaw, mode):
-    def _post():
-        try:
-            payload = json.dumps({
-                "direction": direction, "gazeX": round(float(gaze_x), 3), "gazeY": round(float(gaze_y), 3),
-                "eyeOpen": bool(eye_open), "eyeOpenness": int(openness),
-                "headPitch": round(float(pitch), 2), "headRoll": round(float(roll), 2), "headYaw": round(float(yaw), 2),
-                "controlMode": str(mode)
-            }).encode('utf-8')
-            req = urllib.request.Request(SIMULATION_API, data=payload, headers={'Content-Type': 'application/json'})
-            urllib.request.urlopen(req, timeout=0.03)
-        except Exception: pass
-    threading.Thread(target=_post, daemon=True).start()
-
-def get_ear(landmarks, corners, lids, w, h):
-    c1 = np.array([landmarks[corners[0]].x * w, landmarks[corners[0]].y * h])
-    c2 = np.array([landmarks[corners[1]].x * w, landmarks[corners[1]].y * h])
-    l1 = np.array([landmarks[lids[0]].x * w, landmarks[lids[0]].y * h])
-    l2 = np.array([landmarks[lids[1]].x * w, landmarks[lids[1]].y * h])
-    width = np.linalg.norm(c1 - c2)
-    return float(np.linalg.norm(l1 - l2) / width) if width > 1e-4 else 0.25
-
-cap = cv2.VideoCapture(0)
-smooth_p, smooth_y, smooth_gx = 0.0, 0.0, 0.0
-calib_p, calib_y, calib_gx = 0.0, 0.0, 0.0
-closed_start = None
-
-print(">> تشغيل الكاميرا بنجاح! اضغط [c] للمعايرة، [q] للخروج.")
-
-while cap.isOpened():
-    ret, frame = cap.read()
-    if not ret: break
-    frame = cv2.flip(frame, 1)
-    h, w = frame.shape[:2]
-    res = face_mesh.process(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
-    
-    cmd = "Stop"
-    is_open = True
-    ear_pct = 100
-    raw_p, raw_y, raw_gx = 0.0, 0.0, 0.0
-
-    if res.multi_face_landmarks:
-        lm = res.multi_face_landmarks[0].landmark
-        ear = (get_ear(lm, LEFT_EYE_CORNERS, LEFT_EYE_LIDS, w, h) + get_ear(lm, RIGHT_EYE_CORNERS, RIGHT_EYE_LIDS, w, h)) / 2.0
-        ear_pct = int(min(100, max(0, (ear / 0.28) * 100)))
-
-        # فرملة الأمان الفورية (Deadman Safety Brake)
-        if ear < 0.19:
-            if closed_start is None: closed_start = time.time()
-            elif time.time() - closed_start >= 0.28: is_open = False
-        else:
-            closed_start = None
-            is_open = True
-
-        nose = np.array([lm[1].x * w, lm[1].y * h])
-        raw_p = ((nose[1] - (h * 0.45)) / (h * 0.2)) * 30.0 - calib_p
-        raw_y = ((nose[0] - (w * 0.50)) / (w * 0.2)) * 35.0 - calib_y
-        
-        il_x = sum([lm[i].x * w for i in LEFT_IRIS]) / 4.0
-        ir_x = sum([lm[i].x * w for i in RIGHT_IRIS]) / 4.0
-        raw_gx = (((il_x + ir_x) / 2.0 - (w * 0.5)) / (w * 0.15)) - calib_gx
-
-    smooth_p += (raw_p - smooth_p) * 0.35
-    smooth_y += (raw_y - smooth_y) * 0.35
-    smooth_gx += (raw_gx - smooth_gx) * 0.40
-
-    if not is_open:
-        cmd = "Stop"
-    elif abs(smooth_p) > 9.0:
-        cmd = "Forward" if smooth_p < 0 else "Backward"
-    elif abs(smooth_y) > 9.0 or abs(smooth_gx) > 0.25:
-        cmd = "Left" if (smooth_y < 0 or smooth_gx < 0) else "Right"
-    else:
-        cmd = "Stop"
-
-    esp32.send(cmd, SPEED)
-    send_to_sim(cmd, smooth_gx, 0.0, is_open, ear_pct, smooth_p, 0.0, smooth_y, "fused_head_eye")
-
-    cv2.putText(frame, f"CMD: {cmd} | EAR: {ear_pct}% | ESP32: {'OK' if esp32.is_connected else '...'}", 
-                (20, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0) if is_open else (0, 0, 255), 2)
-    cv2.imshow("Wheelchair Controller", frame)
-    key = cv2.waitKey(1) & 0xFF
-    if key == ord('q'): break
-    elif key == ord('c'):
-        calib_p += smooth_p; calib_y += smooth_y; calib_gx += smooth_gx
-
-cap.release()
-cv2.destroyAllWindows()`}</pre>
+# اختصارات الكاميرا:
+#   [c] : معايرة مركز بؤبؤ العين والرأس بدقة
+#   [m] : التبديل بين (eye_only / head_only / fused_head_eye)
+#   [q] : إغلاق الكاميرا بأمان`}</pre>
               </div>
 
               {/* Execution Commands Note */}
@@ -927,7 +748,7 @@ cv2.destroyAllWindows()`}</pre>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-cyan-300 font-bold flex items-center gap-2">
                     <span>⚡</span>
-                    <span>خطوات التحديث والتشغيل في جهازك (PowerShell):</span>
+                    <span>تحميل الملفات المحدثة مباشرة من السيرفر:</span>
                   </span>
                   <div className="flex items-center gap-2">
                     <a
@@ -935,16 +756,21 @@ cv2.destroyAllWindows()`}</pre>
                       download="eye_tracker.py"
                       className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs flex items-center gap-1.5 transition-colors shadow-glow-cyan"
                     >
-                      <span>📥 تحميل ملف eye_tracker.py المحدث</span>
+                      <span>📥 تحميل eye_tracker.py</span>
+                    </a>
+                    <a
+                      href="/Chair_WiFi_Full.ino"
+                      download="Chair_WiFi_Full.ino"
+                      className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-600 text-white font-bold text-xs flex items-center gap-1.5 transition-colors"
+                    >
+                      <span>📥 تحميل Chair_WiFi_Full.ino</span>
                     </a>
                   </div>
                 </div>
 
-                <div className="bg-black/90 rounded-lg p-3 text-zinc-300 select-all space-y-2 font-mono text-[11px] border border-cyan-500/30">
-                  <div className="text-zinc-400"># 1. تحديث الملف تلقائياً من المحاكي المحلي بأمر واحد:</div>
+                <div className="bg-black/90 rounded-lg p-3 text-zinc-300 select-all space-y-2 font-mono text-[11px] border border-cyan-500/30" dir="ltr">
+                  <div className="text-zinc-400"># تحميل وتشغيل أحدث نسخة من السيرفر المحلي:</div>
                   <div className="text-cyan-300 font-bold">curl.exe -o eye_tracker.py http://localhost:3000/eye_tracker.py</div>
-
-                  <div className="text-zinc-400 mt-2"># 2. تشغيل الكود مباشرة:</div>
                   <div className="text-emerald-400 font-bold">python eye_tracker.py</div>
                 </div>
               </div>

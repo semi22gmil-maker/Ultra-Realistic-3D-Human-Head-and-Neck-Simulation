@@ -1,18 +1,25 @@
 /*
  * ========================================================================================
- * مشروع الكرسي المتحرك الذكي — كود الربط عبر شبكة Wi-Fi مع المحاكي وتتبع بؤبؤ العين
- * ESP32 Smart Wheelchair — Wi-Fi Integration Firmware (Core 3.x)
+ * مشروع الكرسي المتحرك الذكي — كود الربط عبر شبكة Wi-Fi مع المحاكي وتطبيق Flutter
+ * ESP32 Smart Wheelchair — Wi-Fi & TCP Non-Blocking Firmware (Core 3.x)
  * ========================================================================================
- * 
+ *
  * المكونات المستخدمة والمطبقة فعلياً:
  * 1. متحكم ESP32 30-Pin (Core 3.x API: ledcAttach / ledcWrite)
  * 2. درايفر محركات L298N
  * 3. محركان تروس (Gear Motors 3-6V) مع عجلتين
  * 4. مؤشر LED أحمر على D2 (PWM 10% duty=25 حماية بدون مقاومة)
- * 5. بازر سلبي Passive Buzzer على D4 (tone 2000Hz)
+ * 5. بازر سلبي Passive Buzzer على D4 (tone 800Hz - 2000Hz)
  * 6. زر طوارئ أحمر فيزيائي على D32 (INPUT_PULLUP)
  * 7. تغذية 5V مشتركة (VIN + L298N مع إزالة جمبر 5V-EN)
- * 
+ *
+ * التحسينات الأمنية والبرمجية المضافة:
+ * - استقبال TCP غير حاجب (Non-Blocking TCP & Serial) لضمان عمل زر الطوارئ D32
+ *   ومؤقت الأمان (3 ثوانٍ) في كل دورة loop() بدون أي تجميد.
+ * - دعم بروتوكولات الحزم: الحرف المفرد ('F','B','L','R','S','E')، النص المهيكل
+ *   (CMD:F,L:210,R:210,B:0)، وصيغة JSON ({"cmd":"F","l":200,"r":200,"brake":0}).
+ * - منع تكرار صوت البازر المزعج عند استمرار نفس الأمر (ينبض عند تغير الاتجاه فقط).
+ *
  * ----------------------------------------------------------------------------------------
  * جدول توصيل الأطراف (Hardware Pinout - L298N & Indicators):
  * ----------------------------------------------------------------------------------------
@@ -35,7 +42,7 @@
 // ========================================================================================
 // 1. إعدادات شبكة الـ Wi-Fi (عدّل اسم وشبكة الراوتر لديك أو استخدم نقطة اتصال الهاتف)
 // ========================================================================================
-const char* WIFI_SSID     = "YOUR_WIFI_NAME";     // اكتب هنا اسم شبكة الواي فاي المنزلية أو نقطة اتصال هاتفك
+const char* WIFI_SSID     = "YOUR_WIFI_NAME";     // اسم شبكة الواي فاي المنزلية أو نقطة اتصال الهاتف
 const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD"; // كلمة مرور الواي فاي
 
 // في حال عدم توفر راوتر، سينشئ الـ ESP32 نقطة وصول خاصة به (Access Point):
@@ -69,7 +76,7 @@ const int SPEED_DEFAULT = 235; // سرعة حركة قوية ومستقرة لل
 const int SPEED_TURN    = 255; // أقصى عزم 100% (255) للالتفاف السلس بدون تعليق أو بطء
 
 // تصحيح قطبية المحركات (عكس اتجاه الحركة برمجياً لحل تعاكس الأسلاك)
-const int DIR_FWD = -1; // الاتجاه للأمام (معكوس لحل مشكلة الاتجاه المعكوس)
+const int DIR_FWD = -1; // الاتجاه للأمام
 const int DIR_REV =  1; // الاتجاه للخلف
 
 const int LED_DUTY_STANDBY = 25; // 10% PWM حماية للـ LED بدون مقاومة
@@ -79,10 +86,13 @@ const int LED_DUTY_STANDBY = 25; // 10% PWM حماية للـ LED بدون مق�
 // ========================================================================================
 const unsigned long SAFETY_TIMEOUT_MS = 3000; // توقف تلقائي بعد 3 ثوانٍ في حال انقطاع الإشارة
 const unsigned long DEBOUNCE_DELAY_MS = 60;   // فلترة ضغطات زر الطوارئ
+const size_t MAX_LINE_LEN             = 160;  // الحد الأقصى لطول حزمة TCP/Serial
 
 unsigned long lastCommandTime = 0;
 bool isEmergency = false;
 char currentCommand = 'S';
+int currentLeftPwm  = 0;
+int currentRightPwm = 0;
 
 // حالة زر الطوارئ الفيزيائي
 int lastButtonReading = HIGH;
@@ -94,10 +104,17 @@ unsigned long lastBlinkTime = 0;
 bool blinkState = false;
 
 // ========================================================================================
-// 5. إنشاء خوادم الشبكة (HTTP WebServer + TCP Port 81)
+// 5. إنشاء خوادم الشبكة (HTTP WebServer + Non-Blocking TCP Port 81)
 // ========================================================================================
-WebServer server(80);          // خادم ويب على المنفذ 80 (لأوامر المتصفح ولوحة التحكم)
-WiFiServer tcpServer(81);      // خادم حزم TCP السريع على المنفذ 81 (للمحاكي وللبث الفوري)
+WebServer server(80);          // خادم ويب على المنفذ 80 (لأوامر المتصفح وتطبيق Flutter)
+WiFiServer tcpServer(81);      // خادم حزم TCP السريع على المنفذ 81 (للبث الفوري)
+NetworkClient activeTcpClient; // عميل TCP غير حاجب
+String tcpLineBuffer    = "";
+String serialLineBuffer = "";
+
+// تصريحات مسبقة
+void toggleEmergency();
+void parseIncomingPacket(String payload);
 
 // ========================================================================================
 // دوال قيادة المحركات والفرامل
@@ -107,11 +124,13 @@ void stopMotors() {
   digitalWrite(PIN_IN2_RIGHT, LOW);
   digitalWrite(PIN_IN3_LEFT,  LOW);
   digitalWrite(PIN_IN4_LEFT,  LOW);
-  
+
   ledcWrite(PIN_ENA_RIGHT, 0);
   ledcWrite(PIN_ENB_LEFT,  0);
-  
-  currentCommand = 'S';
+
+  currentLeftPwm  = 0;
+  currentRightPwm = 0;
+  currentCommand  = 'S';
 }
 
 void driveMotors(int leftSpeed, int rightSpeed, int leftDir, int rightDir) {
@@ -151,13 +170,16 @@ void driveMotors(int leftSpeed, int rightSpeed, int leftDir, int rightDir) {
   ledcWrite(PIN_ENA_RIGHT, rightSpeed);
   ledcWrite(PIN_ENB_LEFT,  leftSpeed);
 
+  currentLeftPwm  = leftSpeed;
+  currentRightPwm = rightSpeed;
   lastCommandTime = millis();
 }
 
-// تنفيذ أوامر الحركة الأساسية
-void processCommand(char cmd) {
+// تنفيذ أوامر الحركة الأساسية (مع نغمة تنبيه فقط عند تغير الأمر)
+void processCommand(char cmd, int customLeftPwm = -1, int customRightPwm = -1) {
+  cmd = toupper(cmd);
+
   if (cmd == 'E') {
-    // تبديل وضع الطوارئ
     toggleEmergency();
     return;
   }
@@ -168,37 +190,53 @@ void processCommand(char cmd) {
     return;
   }
 
+  bool changed = (cmd != currentCommand);
   currentCommand = cmd;
   lastCommandTime = millis();
 
+  int spdFwdL = (customLeftPwm > 0) ? constrain(customLeftPwm, 0, SPEED_MAX) : SPEED_DEFAULT;
+  int spdFwdR = (customRightPwm > 0) ? constrain(customRightPwm, 0, SPEED_MAX) : SPEED_DEFAULT;
+  int spdTurnL = (customLeftPwm > 0) ? constrain(customLeftPwm, 0, SPEED_MAX) : SPEED_TURN;
+  int spdTurnR = (customRightPwm > 0) ? constrain(customRightPwm, 0, SPEED_MAX) : SPEED_TURN;
+
   switch (cmd) {
     case 'F': // إلى الأمام (Forward)
-      Serial.println(">> [حركة] للأمام (Forward)");
-      driveMotors(SPEED_DEFAULT, SPEED_DEFAULT, DIR_FWD, DIR_FWD);
-      tone(PIN_BUZZER, 1200, 40); // نغمة تنبيه خفيفة
+      if (changed) {
+        Serial.println(">> [حركة] للأمام (Forward)");
+        tone(PIN_BUZZER, 1200, 40);
+      }
+      driveMotors(spdFwdL, spdFwdR, DIR_FWD, DIR_FWD);
       break;
 
     case 'B': // إلى الخلف (Backward)
-      Serial.println(">> [حركة] للخلف (Backward)");
-      driveMotors(SPEED_DEFAULT, SPEED_DEFAULT, DIR_REV, DIR_REV);
-      tone(PIN_BUZZER, 800, 60);
+      if (changed) {
+        Serial.println(">> [حركة] للخلف (Backward)");
+        tone(PIN_BUZZER, 800, 60);
+      }
+      driveMotors(spdFwdL, spdFwdR, DIR_REV, DIR_REV);
       break;
 
-    case 'L': // التفاف يسار (Left) - عزم كامل 100% (255)
-      Serial.println(">> [حركة] دوران يسار قوي (Left - Max Torque 255)");
-      driveMotors(SPEED_TURN, SPEED_TURN, DIR_REV, DIR_FWD);
-      tone(PIN_BUZZER, 1500, 30);
+    case 'L': // التفاف يسار (Left)
+      if (changed) {
+        Serial.println(">> [حركة] دوران يسار (Left)");
+        tone(PIN_BUZZER, 1500, 30);
+      }
+      driveMotors(spdTurnL, spdTurnR, DIR_REV, DIR_FWD);
       break;
 
-    case 'R': // التفاف يمين (Right) - عزم كامل 100% (255)
-      Serial.println(">> [حركة] دوران يمين قوي (Right - Max Torque 255)");
-      driveMotors(SPEED_TURN, SPEED_TURN, DIR_FWD, DIR_REV);
-      tone(PIN_BUZZER, 1500, 30);
+    case 'R': // التفاف يمين (Right)
+      if (changed) {
+        Serial.println(">> [حركة] دوران يمين (Right)");
+        tone(PIN_BUZZER, 1500, 30);
+      }
+      driveMotors(spdTurnL, spdTurnR, DIR_FWD, DIR_REV);
       break;
 
     case 'S': // توقف (Stop) أو فرملة حيوية للعين (Deadman Safety)
     default:
-      Serial.println(">> [توقف] فرملة المحركات (STOP)");
+      if (changed) {
+        Serial.println(">> [توقف] فرملة المحركات (STOP)");
+      }
       stopMotors();
       break;
   }
@@ -219,39 +257,138 @@ void toggleEmergency() {
   }
 }
 
-// تحليل الحزم النصية الموسعة من المحاكي: CMD:F,L:200,R:200,B:0
+// تحليل الحزم النصية الموسعة من المحاكي وتطبيق Flutter:
+// - حرف مفرد: F / B / L / R / S / E
+// - صيغة نصية: CMD:F,L:200,R:200,B:0
+// - صيغة JSON: {"cmd":"F","l":200,"r":200,"brake":0}
 void parseIncomingPacket(String payload) {
   payload.trim();
   if (payload.length() == 0) return;
 
-  // إذا كان أمراً حرفياً مفرداً
+  // 1. أمر حرفي مفرد
   if (payload.length() == 1) {
     processCommand(payload.charAt(0));
     return;
   }
 
-  // فحص صيغة المحاكي الذكية
-  int cmdIdx = payload.indexOf("CMD:");
+  // 2. فحص صيغة JSON
+  if (payload.startsWith("{")) {
+    int brakeIdx = payload.indexOf("\"brake\":");
+    if (brakeIdx >= 0 && payload.substring(brakeIdx + 8).toInt() == 1) {
+      processCommand('S');
+      return;
+    }
+
+    int cmdIdx = payload.indexOf("\"cmd\":\"");
+    if (cmdIdx >= 0 && payload.length() > (unsigned int)(cmdIdx + 7)) {
+      char c = payload.charAt(cmdIdx + 7);
+      int lPwm = -1;
+      int rPwm = -1;
+      int lIdx = payload.indexOf("\"l\":");
+      int rIdx = payload.indexOf("\"r\":");
+      if (lIdx >= 0) lPwm = abs(payload.substring(lIdx + 4).toInt());
+      if (rIdx >= 0) rPwm = abs(payload.substring(rIdx + 4).toInt());
+      processCommand(c, lPwm, rPwm);
+      return;
+    }
+
+    int dirIdx = payload.indexOf("\"dir\":\"");
+    if (dirIdx >= 0 && payload.length() > (unsigned int)(dirIdx + 7)) {
+      char c = payload.charAt(dirIdx + 7);
+      processCommand(c);
+      return;
+    }
+  }
+
+  // 3. فحص صيغة المحاكي المهيكل: CMD:F,L:+210,R:+210,B:0
   int brakeIdx = payload.indexOf(",B:");
-  
   if (brakeIdx >= 0) {
     int brakeVal = payload.substring(brakeIdx + 3).toInt();
     if (brakeVal == 1) {
-      // إغلاق العين (Deadman Safety Brake) -> توقف فوري
       processCommand('S');
       return;
     }
   }
 
+  int cmdIdx = payload.indexOf("CMD:");
   if (cmdIdx >= 0 && payload.length() > (unsigned int)(cmdIdx + 4)) {
     char c = payload.charAt(cmdIdx + 4);
-    processCommand(c);
+    int lPwm = -1;
+    int rPwm = -1;
+    int lIdx = payload.indexOf(",L:");
+    int rIdx = payload.indexOf(",R:");
+    if (lIdx >= 0) lPwm = abs(payload.substring(lIdx + 3).toInt());
+    if (rIdx >= 0) rPwm = abs(payload.substring(rIdx + 3).toInt());
+    processCommand(c, lPwm, rPwm);
+  }
+}
+
+// قراءة غير حاجبة لمنفذ TCP Port 81
+void pollTcpClientNonBlocking() {
+  // قبول عميل جديد إذا لم يكن هناك عميل نشط
+  if (!activeTcpClient || !activeTcpClient.connected()) {
+    if (activeTcpClient) {
+      activeTcpClient.stop();
+      tcpLineBuffer = "";
+    }
+    NetworkClient incoming = tcpServer.accept();
+    if (incoming) {
+      activeTcpClient = incoming;
+      tcpLineBuffer = "";
+      Serial.println(">> 📡 [TCP:81] تم اتصال عميل تحكم جديد.");
+    }
+    return;
+  }
+
+  // قراءة البايتات المتاحة حالياً فقط بدون أي انتظار حاجب
+  int budget = 64;
+  while (activeTcpClient.available() > 0 && budget-- > 0) {
+    char ch = (char)activeTcpClient.read();
+    if (ch == '\n' || ch == '\r') {
+      if (tcpLineBuffer.length() > 0) {
+        parseIncomingPacket(tcpLineBuffer);
+        tcpLineBuffer = "";
+      }
+    } else if (tcpLineBuffer.length() < MAX_LINE_LEN) {
+      tcpLineBuffer += ch;
+    } else {
+      tcpLineBuffer = "";
+    }
+  }
+}
+
+// قراءة غير حاجبة لمنفذ USB Serial
+void pollSerialNonBlocking() {
+  int budget = 64;
+  while (Serial.available() > 0 && budget-- > 0) {
+    char ch = (char)Serial.read();
+    if (ch == '\n' || ch == '\r') {
+      if (serialLineBuffer.length() > 0) {
+        parseIncomingPacket(serialLineBuffer);
+        serialLineBuffer = "";
+      }
+    } else if (serialLineBuffer.length() < MAX_LINE_LEN) {
+      serialLineBuffer += ch;
+    } else {
+      serialLineBuffer = "";
+    }
   }
 }
 
 // ========================================================================================
 // مسارات خادم الويب HTTP WebServer (Port 80)
 // ========================================================================================
+void sendCorsHeaders() {
+  server.sendHeader("Access-Control-Allow-Origin", "*");
+  server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  server.sendHeader("Access-Control-Allow-Headers", "*");
+}
+
+void handleOptions() {
+  sendCorsHeaders();
+  server.send(204);
+}
+
 void handleRoot() {
   String html = "<!DOCTYPE html><html dir='rtl' lang='ar'><head><meta charset='utf-8'>";
   html += "<meta name='viewport' content='width=device-width, initial-scale=1.0'>";
@@ -278,36 +415,47 @@ void handleRoot() {
   html += "<button class='btn-stop' onclick=\"fetch('/cmd?val=S')\">فرملة فورية (STOP)</button>";
   html += "<button class='btn-emg' onclick=\"fetch('/cmd?val=E')\">🚨 زر الطوارئ (Emergency Toggle)</button>";
   html += "</div>";
-  html += "<p style='font-size:11px;color:#94a3b8;'>متصل بمحاكي حركة بؤبؤ العين والرأس ثلاثي الأبعاد</p>";
+  html += "<p style='font-size:11px;color:#94a3b8;'>متصل بمحاكي الويب وتطبيق Flutter للتحكم الذكي</p>";
   html += "</div></body></html>";
   server.send(200, "text/html", html);
-}
-
-void handleOptions() {
-  server.sendHeader("Access-Control-Allow-Origin", "*");
-  server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  server.sendHeader("Access-Control-Allow-Headers", "*");
-  server.send(204);
 }
 
 void handleCmd() {
   if (server.hasArg("val")) {
     String val = server.arg("val");
-    if (val.length() > 0) {
-      processCommand(val.charAt(0));
+    int lPwm = server.hasArg("l") ? server.arg("l").toInt() : -1;
+    int rPwm = server.hasArg("r") ? server.arg("r").toInt() : -1;
+    if (val.length() == 1) {
+      processCommand(val.charAt(0), lPwm, rPwm);
+    } else if (val.length() > 1) {
+      parseIncomingPacket(val);
     }
+  } else if (server.hasArg("plain")) {
+    parseIncomingPacket(server.arg("plain"));
   }
-  // دعم CORS للطلب من المتصفح والمحاكي
-  server.sendHeader("Access-Control-Allow-Origin", "*");
-  server.send(200, "application/json", "{\"status\":\"ok\",\"command\":\"" + String(currentCommand) + "\",\"emergency\":" + (isEmergency ? "true" : "false") + "}");
+
+  sendCorsHeaders();
+  String json = "{";
+  json += "\"status\":\"ok\",";
+  json += "\"command\":\"" + String(currentCommand) + "\",";
+  json += "\"left_pwm\":" + String(currentLeftPwm) + ",";
+  json += "\"right_pwm\":" + String(currentRightPwm) + ",";
+  json += "\"emergency\":" + String(isEmergency ? "true" : "false");
+  json += "}";
+  server.send(200, "application/json", json);
 }
 
 void handleStatus() {
-  server.sendHeader("Access-Control-Allow-Origin", "*");
-  String currentIp = (WiFi.getMode() == WIFI_AP) ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
+  sendCorsHeaders();
+  bool isAp = (WiFi.getMode() == WIFI_AP);
+  String currentIp = isAp ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
   String json = "{";
   json += "\"command\":\"" + String(currentCommand) + "\",";
   json += "\"emergency\":" + String(isEmergency ? "true" : "false") + ",";
+  json += "\"left_pwm\":" + String(currentLeftPwm) + ",";
+  json += "\"right_pwm\":" + String(currentRightPwm) + ",";
+  json += "\"mode\":\"" + String(isAp ? "AP" : "STA") + "\",";
+  json += "\"rssi\":" + String(isAp ? 0 : WiFi.RSSI()) + ",";
   json += "\"uptime_ms\":" + String(millis()) + ",";
   json += "\"ip\":\"" + currentIp + "\"";
   json += "}";
@@ -361,7 +509,6 @@ void setup() {
   unsigned long startAttempt = millis();
   bool wifiConnected = false;
 
-  // انتظر 8 ثوانٍ كحد أقصى للاتصال بالراوتر
   while (millis() - startAttempt < 8000) {
     if (WiFi.status() == WL_CONNECTED) {
       wifiConnected = true;
@@ -378,7 +525,6 @@ void setup() {
     Serial.print(">> 🌐 عنوان IP الخاص بالكرسي: http://");
     Serial.println(WiFi.localIP());
   } else {
-    // في حال عدم العثور على الشبكة: فتح نقطة وصول تلقائياً (Access Point)
     Serial.println("⚠️ تعذر الاتصال بالراوتر. جاري إنشاء نقطة وصول خاصة (Access Point)...");
     WiFi.mode(WIFI_AP);
     WiFi.softAP(AP_SSID, AP_PASSWORD);
@@ -393,8 +539,9 @@ void setup() {
 
   // 5. بدء خوادم الاستقبال
   server.enableCORS(true);
-  server.on("/", handleRoot);
+  server.on("/", HTTP_GET, handleRoot);
   server.on("/cmd", HTTP_GET, handleCmd);
+  server.on("/cmd", HTTP_POST, handleCmd);
   server.on("/cmd", HTTP_OPTIONS, handleOptions);
   server.on("/status", HTTP_GET, handleStatus);
   server.on("/status", HTTP_OPTIONS, handleOptions);
@@ -402,47 +549,27 @@ void setup() {
   Serial.println(">> ✅ خادم الويب HTTP (Port 80) يعمل الآن.");
 
   tcpServer.begin();
-  Serial.println(">> ✅ خادم البث الفوري TCP (Port 81) جاهز لاستقبال بيانات المحاكي.");
+  tcpServer.setNoDelay(true);
+  Serial.println(">> ✅ خادم البث الفوري TCP غير الحاجب (Port 81) جاهز.");
   Serial.println("=======================================================\n");
 }
 
 // ========================================================================================
-// الحلقة الرئيسية loop()
+// الحلقة الرئيسية loop() — خالية تماماً من الحلقات الحاجبة لضمان استجابة الأمان الفورية
 // ========================================================================================
 void loop() {
   unsigned long currentMillis = millis();
 
-  // --------------------------------------------------------------------------------------
   // أ. معالجة طلبات خادم الويب HTTP
-  // --------------------------------------------------------------------------------------
   server.handleClient();
 
-  // --------------------------------------------------------------------------------------
-  // ب. معالجة حزم خادم TCP Port 81 (المحاكي وحزم بؤبؤ العين اللحظية)
-  // --------------------------------------------------------------------------------------
-  NetworkClient tcpClient = tcpServer.accept();
-  if (tcpClient) {
-    while (tcpClient.connected()) {
-      if (tcpClient.available()) {
-        String line = tcpClient.readStringUntil('\n');
-        parseIncomingPacket(line);
-      }
-      server.handleClient(); // الاستمرار في خدمة الويب بالتوازي
-    }
-    tcpClient.stop();
-  }
+  // ب. معالجة حزم TCP Port 81 بشكل غير حاجب (Non-Blocking)
+  pollTcpClientNonBlocking();
 
-  // --------------------------------------------------------------------------------------
-  // ج. الاستماع الموازي لمنفذ السيريال USB (اختبار الأوامر F, B, L, R, S, E عبر الكابل)
-  // --------------------------------------------------------------------------------------
-  if (Serial.available()) {
-    String serialLine = Serial.readStringUntil('\n');
-    parseIncomingPacket(serialLine);
-  }
+  // ج. الاستماع غير الحاجب لمنفذ السيريال USB
+  pollSerialNonBlocking();
 
-  // --------------------------------------------------------------------------------------
-  // د. فحص زر الطوارئ الفيزيائي D32 (مع مانع الارتداد Debounce)
-  // --------------------------------------------------------------------------------------
+  // د. فحص زر الطوارئ الفيزيائي D32 (يعمل دائماً حتى أثناء اتصال TCP!)
   int reading = digitalRead(PIN_EMERGENCY);
   if (reading != lastButtonReading) {
     lastDebounceTime = currentMillis;
@@ -451,7 +578,6 @@ void loop() {
   if ((currentMillis - lastDebounceTime) > DEBOUNCE_DELAY_MS) {
     if (reading != buttonState) {
       buttonState = reading;
-      // الزر تم ضغطه (انتقل من HIGH إلى LOW عبر INPUT_PULLUP)
       if (buttonState == LOW) {
         Serial.println("🔘 [زر فيزيائي] تم الضغط على زر الطوارئ D32!");
         toggleEmergency();
@@ -460,17 +586,13 @@ void loop() {
   }
   lastButtonReading = reading;
 
-  // --------------------------------------------------------------------------------------
-  // هـ. مؤقت الأمان التلقائي (Safety Timeout - 3 ثواني)
-  // --------------------------------------------------------------------------------------
+  // هـ. مؤقت الأمان التلقائي (Safety Timeout - 3 ثوانٍ)
   if (currentCommand != 'S' && (currentMillis - lastCommandTime > SAFETY_TIMEOUT_MS)) {
     Serial.println("⏱️ [أمان] انقطعت إشارة الأوامر لأكثر من 3 ثوانٍ -> إيقاف المحركات تلقائياً.");
     stopMotors();
   }
 
-  // --------------------------------------------------------------------------------------
   // و. سلوك المؤشرات في وضع الطوارئ
-  // --------------------------------------------------------------------------------------
   if (isEmergency) {
     if (currentMillis - lastBlinkTime > 200) {
       lastBlinkTime = currentMillis;

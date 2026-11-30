@@ -253,12 +253,12 @@ class Esp32ConnectionService {
     this.statusText = `جاري فحص الاتصال بـ ESP32 (${targetIp}:${targetPort})...`;
     this.notify();
 
-    // 1. First, tell the local server relay about the active ESP32 IP
+    // 1. First, tell the local server relay about the active ESP32 IP & Port
     try {
       await fetch('/api/esp32/target-ip', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ip: targetIp })
+        body: JSON.stringify({ ip: targetIp, port: targetPort, enabled: true })
       });
     } catch (e) {
       // ignore
@@ -428,6 +428,10 @@ class Esp32ConnectionService {
   }
 
   public disconnectCurrent() {
+    if (this.currentTransport === 'wifi') {
+      fetch('/api/esp32/disconnect', { method: 'POST' }).catch(() => {});
+    }
+
     if (this.ws) {
       try {
         this.ws.close();
@@ -602,15 +606,23 @@ class Esp32ConnectionService {
         } else if (this.config.wifiProtocol === 'http_rest' && this.config.wifiIp) {
           // Direct HTTP dispatch to ESP32 /cmd?val=X
           const cmdChar = this.motorState.command;
-          fetch(`http://${this.config.wifiIp}/cmd?val=${cmdChar}`, { mode: 'no-cors' }).catch(() => {});
+          fetch(
+            `http://${this.config.wifiIp}:${this.config.wifiPort || 80}/cmd?val=${cmdChar}&l=${this.motorState.leftPwm}&r=${this.motorState.rightPwm}`,
+            { mode: 'no-cors' }
+          ).catch(() => {});
         }
-        // Always mirror to local server endpoint so Wi-Fi polling or monitoring clients receive it
+        // Mirror to local server endpoint so Wi-Fi relay or monitoring clients receive it
         this.broadcastToServerRelay(payload);
       } else if (this.currentTransport === 'ble' && this.bleTxCharacteristic) {
         const encoder = new TextEncoder();
         await this.bleTxCharacteristic.writeValue(encoder.encode(payload));
+        this.broadcastToServerRelay(payload);
+      } else if (this.currentTransport === 'serial') {
+        // Write directly over Web Serial if a physical port is open
+        await serialController.writeLine(payload);
+        this.broadcastToServerRelay(payload);
       } else {
-        // Broadcast to local express server so external ESP32 on Wi-Fi can poll or receive via SSE
+        // Virtual Loopback: mirror to local express server
         this.broadcastToServerRelay(payload);
       }
 
@@ -664,7 +676,10 @@ class Esp32ConnectionService {
     this.stopTxLoop();
     const intervalMs = Math.round(1000 / Math.max(1, this.config.txRateHz));
     this.txTimer = setInterval(() => {
-      if (this.config.autoTransmit) {
+      if (!this.config.autoTransmit) return;
+      // Only auto-transmit when an active transport is connected (or virtual loopback is selected)
+      const status = this.getConnectionStatus();
+      if (status.connected) {
         this.transmitCurrentPacket();
       }
     }, intervalMs);
@@ -778,9 +793,18 @@ unsigned long lastDebounceTime = 0;
 unsigned long lastBlinkTime = 0;
 bool blinkState = false;
 
-// 5. خوادم الشبكة
-WebServer server(80);     // HTTP WebServer
-WiFiServer tcpServer(81); // TCP Packet Server
+// 5. خوادم الشبكة (غير حاجبة لضمان عمل زر الطوارئ ومؤقت الأمان دائماً)
+WebServer server(80);          // HTTP WebServer
+WiFiServer tcpServer(81);      // Non-Blocking TCP Packet Server
+NetworkClient activeTcpClient;
+String tcpLineBuffer    = "";
+String serialLineBuffer = "";
+int currentLeftPwm      = 0;
+int currentRightPwm     = 0;
+const size_t MAX_LINE_LEN = 160;
+
+void toggleEmergency();
+void parseIncomingPacket(String payload);
 
 void stopMotors() {
   digitalWrite(PIN_IN1_RIGHT, LOW);
@@ -789,7 +813,9 @@ void stopMotors() {
   digitalWrite(PIN_IN4_LEFT,  LOW);
   ledcWrite(PIN_ENA_RIGHT, 0);
   ledcWrite(PIN_ENB_LEFT,  0);
-  currentCommand = 'S';
+  currentLeftPwm  = 0;
+  currentRightPwm = 0;
+  currentCommand  = 'S';
 }
 
 void driveMotors(int leftSpeed, int rightSpeed, int leftDir, int rightDir) {
@@ -825,6 +851,8 @@ void driveMotors(int leftSpeed, int rightSpeed, int leftDir, int rightDir) {
 
   ledcWrite(PIN_ENA_RIGHT, rightSpeed);
   ledcWrite(PIN_ENB_LEFT,  leftSpeed);
+  currentLeftPwm  = leftSpeed;
+  currentRightPwm = rightSpeed;
   lastCommandTime = millis();
 }
 
@@ -841,7 +869,8 @@ void toggleEmergency() {
   }
 }
 
-void processCommand(char cmd) {
+void processCommand(char cmd, int customLeftPwm = -1, int customRightPwm = -1) {
+  cmd = toupper(cmd);
   if (cmd == 'E') {
     toggleEmergency();
     return;
@@ -851,25 +880,31 @@ void processCommand(char cmd) {
     return;
   }
 
+  bool changed = (cmd != currentCommand);
   currentCommand = cmd;
   lastCommandTime = millis();
 
+  int spdFwdL  = (customLeftPwm  > 0) ? constrain(customLeftPwm,  0, SPEED_MAX) : SPEED_DEFAULT;
+  int spdFwdR  = (customRightPwm > 0) ? constrain(customRightPwm, 0, SPEED_MAX) : SPEED_DEFAULT;
+  int spdTurnL = (customLeftPwm  > 0) ? constrain(customLeftPwm,  0, SPEED_MAX) : SPEED_TURN;
+  int spdTurnR = (customRightPwm > 0) ? constrain(customRightPwm, 0, SPEED_MAX) : SPEED_TURN;
+
   switch (cmd) {
     case 'F':
-      driveMotors(SPEED_DEFAULT, SPEED_DEFAULT, DIR_FWD, DIR_FWD);
-      tone(PIN_BUZZER, 1200, 40);
+      if (changed) tone(PIN_BUZZER, 1200, 40);
+      driveMotors(spdFwdL, spdFwdR, DIR_FWD, DIR_FWD);
       break;
     case 'B':
-      driveMotors(SPEED_DEFAULT, SPEED_DEFAULT, DIR_REV, DIR_REV);
-      tone(PIN_BUZZER, 800, 60);
+      if (changed) tone(PIN_BUZZER, 800, 60);
+      driveMotors(spdFwdL, spdFwdR, DIR_REV, DIR_REV);
       break;
     case 'L':
-      driveMotors(SPEED_TURN, SPEED_TURN, DIR_REV, DIR_FWD);
-      tone(PIN_BUZZER, 1500, 30);
+      if (changed) tone(PIN_BUZZER, 1500, 30);
+      driveMotors(spdTurnL, spdTurnR, DIR_REV, DIR_FWD);
       break;
     case 'R':
-      driveMotors(SPEED_TURN, SPEED_TURN, DIR_FWD, DIR_REV);
-      tone(PIN_BUZZER, 1500, 30);
+      if (changed) tone(PIN_BUZZER, 1500, 30);
+      driveMotors(spdTurnL, spdTurnR, DIR_FWD, DIR_REV);
       break;
     case 'S':
     default:
@@ -885,19 +920,97 @@ void parseIncomingPacket(String payload) {
     processCommand(payload.charAt(0));
     return;
   }
-  int cmdIdx = payload.indexOf("CMD:");
-  int brakeIdx = payload.indexOf(",B:");
-  if (brakeIdx >= 0) {
-    int brakeVal = payload.substring(brakeIdx + 3).toInt();
-    if (brakeVal == 1) {
+
+  if (payload.startsWith("{")) {
+    int brakeIdx = payload.indexOf("\\"brake\\":");
+    if (brakeIdx >= 0 && payload.substring(brakeIdx + 8).toInt() == 1) {
       processCommand('S');
       return;
     }
+    int cmdIdx = payload.indexOf("\\"cmd\\":\\"");
+    if (cmdIdx >= 0 && payload.length() > (unsigned int)(cmdIdx + 7)) {
+      char c = payload.charAt(cmdIdx + 7);
+      int lIdx = payload.indexOf("\\"l\\":");
+      int rIdx = payload.indexOf("\\"r\\":");
+      int lPwm = lIdx >= 0 ? abs(payload.substring(lIdx + 4).toInt()) : -1;
+      int rPwm = rIdx >= 0 ? abs(payload.substring(rIdx + 4).toInt()) : -1;
+      processCommand(c, lPwm, rPwm);
+      return;
+    }
   }
+
+  int brakeIdx = payload.indexOf(",B:");
+  if (brakeIdx >= 0 && payload.substring(brakeIdx + 3).toInt() == 1) {
+    processCommand('S');
+    return;
+  }
+  int cmdIdx = payload.indexOf("CMD:");
   if (cmdIdx >= 0 && payload.length() > (unsigned int)(cmdIdx + 4)) {
     char c = payload.charAt(cmdIdx + 4);
-    processCommand(c);
+    int lIdx = payload.indexOf(",L:");
+    int rIdx = payload.indexOf(",R:");
+    int lPwm = lIdx >= 0 ? abs(payload.substring(lIdx + 3).toInt()) : -1;
+    int rPwm = rIdx >= 0 ? abs(payload.substring(rIdx + 3).toInt()) : -1;
+    processCommand(c, lPwm, rPwm);
   }
+}
+
+void pollTcpClientNonBlocking() {
+  if (!activeTcpClient || !activeTcpClient.connected()) {
+    if (activeTcpClient) {
+      activeTcpClient.stop();
+      tcpLineBuffer = "";
+    }
+    NetworkClient incoming = tcpServer.accept();
+    if (incoming) {
+      activeTcpClient = incoming;
+      tcpLineBuffer = "";
+    }
+    return;
+  }
+
+  int budget = 64;
+  while (activeTcpClient.available() > 0 && budget-- > 0) {
+    char ch = (char)activeTcpClient.read();
+    if (ch == '\\n' || ch == '\\r') {
+      if (tcpLineBuffer.length() > 0) {
+        parseIncomingPacket(tcpLineBuffer);
+        tcpLineBuffer = "";
+      }
+    } else if (tcpLineBuffer.length() < MAX_LINE_LEN) {
+      tcpLineBuffer += ch;
+    } else {
+      tcpLineBuffer = "";
+    }
+  }
+}
+
+void pollSerialNonBlocking() {
+  int budget = 64;
+  while (Serial.available() > 0 && budget-- > 0) {
+    char ch = (char)Serial.read();
+    if (ch == '\\n' || ch == '\\r') {
+      if (serialLineBuffer.length() > 0) {
+        parseIncomingPacket(serialLineBuffer);
+        serialLineBuffer = "";
+      }
+    } else if (serialLineBuffer.length() < MAX_LINE_LEN) {
+      serialLineBuffer += ch;
+    } else {
+      serialLineBuffer = "";
+    }
+  }
+}
+
+void sendCorsHeaders() {
+  server.sendHeader("Access-Control-Allow-Origin", "*");
+  server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  server.sendHeader("Access-Control-Allow-Headers", "*");
+}
+
+void handleOptions() {
+  sendCorsHeaders();
+  server.send(204);
 }
 
 void handleRoot() {
@@ -911,12 +1024,12 @@ void handleRoot() {
   html += "</style></head><body><div class='box'>";
   html += "<h2 style='color:#00f0ff;'>♿ الكرسي المتحرك الذكي (Wi-Fi)</h2>";
   html += "<p>الأمر الحالي: <b>" + String(currentCommand) + "</b></p>";
-  html += "<button class='btn' onclick=\"fetch('/cmd?val=F')\">▲ للأمام</button><br>";
-  html += "<button class='btn' onclick=\"fetch('/cmd?val=L')\">◄ يسار</button>";
-  html += "<button class='btn' onclick=\"fetch('/cmd?val=S')\">■ توقف</button>";
-  html += "<button class='btn' onclick=\"fetch('/cmd?val=R')\">يمين ►</button><br>";
-  html += "<button class='btn' onclick=\"fetch('/cmd?val=B')\">▼ للخلف</button><br><br>";
-  html += "<button class='stop' onclick=\"fetch('/cmd?val=S')\">فرملة فورية (STOP)</button>";
+  html += "<button class='btn' onclick=\\"fetch('/cmd?val=F')\\">▲ للأمام</button><br>";
+  html += "<button class='btn' onclick=\\"fetch('/cmd?val=L')\\">◄ يسار</button>";
+  html += "<button class='btn' onclick=\\"fetch('/cmd?val=S')\\">■ توقف</button>";
+  html += "<button class='btn' onclick=\\"fetch('/cmd?val=R')\\">يمين ►</button><br>";
+  html += "<button class='btn' onclick=\\"fetch('/cmd?val=B')\\">▼ للخلف</button><br><br>";
+  html += "<button class='stop' onclick=\\"fetch('/cmd?val=S')\\">فرملة فورية (STOP)</button>";
   html += "</div></body></html>";
   server.send(200, "text/html", html);
 }
@@ -924,10 +1037,35 @@ void handleRoot() {
 void handleCmd() {
   if (server.hasArg("val")) {
     String val = server.arg("val");
-    if (val.length() > 0) processCommand(val.charAt(0));
+    int lPwm = server.hasArg("l") ? server.arg("l").toInt() : -1;
+    int rPwm = server.hasArg("r") ? server.arg("r").toInt() : -1;
+    if (val.length() == 1) processCommand(val.charAt(0), lPwm, rPwm);
+    else if (val.length() > 1) parseIncomingPacket(val);
+  } else if (server.hasArg("plain")) {
+    parseIncomingPacket(server.arg("plain"));
   }
-  server.sendHeader("Access-Control-Allow-Origin", "*");
-  server.send(200, "application/json", "{\"status\":\"ok\",\"command\":\"" + String(currentCommand) + "\"}");
+  sendCorsHeaders();
+  server.send(200, "application/json",
+    "{\\"status\\":\\"ok\\",\\"command\\":\\"" + String(currentCommand) +
+    "\\",\\"left_pwm\\":" + String(currentLeftPwm) +
+    ",\\"right_pwm\\":" + String(currentRightPwm) +
+    ",\\"emergency\\":" + String(isEmergency ? "true" : "false") + "}");
+}
+
+void handleStatus() {
+  sendCorsHeaders();
+  bool isAp = (WiFi.getMode() == WIFI_AP);
+  String currentIp = isAp ? WiFi.softAPIP().toString() : WiFi.localIP().toString();
+  String json = "{";
+  json += "\\"command\\":\\"" + String(currentCommand) + "\\",";
+  json += "\\"emergency\\":" + String(isEmergency ? "true" : "false") + ",";
+  json += "\\"left_pwm\\":" + String(currentLeftPwm) + ",";
+  json += "\\"right_pwm\\":" + String(currentRightPwm) + ",";
+  json += "\\"mode\\":\\"" + String(isAp ? "AP" : "STA") + "\\",";
+  json += "\\"uptime_ms\\":" + String(millis()) + ",";
+  json += "\\"ip\\":\\"" + currentIp + "\\"";
+  json += "}";
+  server.send(200, "application/json", json);
 }
 
 void setup() {
@@ -971,35 +1109,22 @@ void setup() {
   }
 
   server.enableCORS(true);
-  server.on("/", handleRoot);
+  server.on("/", HTTP_GET, handleRoot);
   server.on("/cmd", HTTP_GET, handleCmd);
+  server.on("/cmd", HTTP_POST, handleCmd);
   server.on("/cmd", HTTP_OPTIONS, handleOptions);
   server.on("/status", HTTP_GET, handleStatus);
   server.on("/status", HTTP_OPTIONS, handleOptions);
   server.begin();
   tcpServer.begin();
+  tcpServer.setNoDelay(true);
 }
 
 void loop() {
   unsigned long currentMillis = millis();
   server.handleClient();
-
-  NetworkClient tcpClient = tcpServer.accept();
-  if (tcpClient) {
-    while (tcpClient.connected()) {
-      if (tcpClient.available()) {
-        String line = tcpClient.readStringUntil('\\n');
-        parseIncomingPacket(line);
-      }
-      server.handleClient();
-    }
-    tcpClient.stop();
-  }
-
-  if (Serial.available()) {
-    String serialLine = Serial.readStringUntil('\\n');
-    parseIncomingPacket(serialLine);
-  }
+  pollTcpClientNonBlocking();
+  pollSerialNonBlocking();
 
   int reading = digitalRead(PIN_EMERGENCY);
   if (reading != lastButtonReading) lastDebounceTime = currentMillis;

@@ -4,10 +4,11 @@
 ## AI-Powered Smart Wheelchair: Eye-Gaze & Head Motion Control with ESP32 & 3D Digital Twin
 
 [![ESP32 Core](https://img.shields.io/badge/ESP32-Core%203.x-red.svg?style=for-the-badge&logo=espressif)](https://www.espressif.com/)
+[![Flutter](https://img.shields.io/badge/Flutter-Mobile%20%26%203D-02569B.svg?style=for-the-badge&logo=flutter)](./flutter_app/README.md)
 [![OpenCV](https://img.shields.io/badge/OpenCV-Python%203-blue.svg?style=for-the-badge&logo=opencv)](https://opencv.org/)
-[![React](https://img.shields.io/badge/React%2018-TypeScript-cyan.svg?style=for-the-badge&logo=react)](https://react.dev/)
+[![React](https://img.shields.io/badge/React%2019-TypeScript-cyan.svg?style=for-the-badge&logo=react)](https://react.dev/)
 [![Three.js](https://img.shields.io/badge/Three.js-WebGL%203D-black.svg?style=for-the-badge&logo=three.js)](https://threejs.org/)
-[![Wi-Fi](https://img.shields.io/badge/Wireless-Wi--Fi%20HTTP%20%2F%20WebSocket-emerald.svg?style=for-the-badge&logo=wi-fi)](https://github.com/)
+[![Wi-Fi & BLE](https://img.shields.io/badge/Wireless-Wi--Fi%20HTTP%2FTCP%20%26%20BLE-emerald.svg?style=for-the-badge&logo=wi-fi)](https://github.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](https://opensource.org/licenses/MIT)
 
 <br/>
@@ -255,6 +256,19 @@ python wheelchair_control.py
 4. سيتحول المؤشر فوراً للون الأخضر (**متصل بنجاح ✓**).
 5. الآن، كل نظرة بالعين (يمين، يسار، للأمام، للخلف) تُحرك عجلات الكرسي فورياً!
 
+---
+
+### 5️⃣ تطبيق الهاتف المطوّر بـ Flutter (`flutter_app/`)
+
+يتضمن المستودع الآن نسخة هاتف ولوحي مطوّرة بالكامل باستخدام **Flutter (Android & iOS)** داخل المجلد `flutter_app/` وتعمل مع نفس البروتوكول والهاردوير:
+
+* 📱 **تتبع مباشر على الهاتف بدون حاسوب** عبر **Google ML Kit Face Detection** (تتبع زوايا الرأس + بؤبؤ العين + فرملة إغلاق العينين مع معاينة كاميرا عائمة PiP).
+* 🌐 **اتصال مباشر بمتحكم ESP32** عبر **Wi-Fi HTTP (80)** و **Wi-Fi TCP Socket فوري (81)** و **Bluetooth BLE** مع زر طوارئ **E-STOP** عائم.
+* 🔄 **مزامنة ثنائية الاتجاه مع سيرفر الحاسوب** عبر `GET /api/eye-tracking/stream` (SSE) و `POST /api/eye-tracking`.
+* 🎨 **محرك ثلاثي الأبعاد أصيل 60 FPS (`CustomPainter`)** يعرض المجسم التشريحي للرأس والرقبة والمقلتين وأشعة النظر بدون WebView.
+
+راجع التفاصيل الكاملة وخطوات البناء في [`flutter_app/README.md`](./flutter_app/README.md).
+
 <br/>
 
 ---
@@ -274,15 +288,20 @@ python wheelchair_control.py
 ## 📁 هيكل ملفات المشروع
 
 ```text
-├── Chair_WiFi_Full.ino         # كود Arduino C++ الكامل لمتحكم ESP32 (Core 3.x)
-├── eye_tracker.py              # محرك تتبع بؤبؤ العين والرأس بواسطة OpenCV
+├── flutter_app/                # تطبيق Flutter المطوّر (Android/iOS) مع محرك 3D أصيل و ML Kit و Wi-Fi/BLE
+│   ├── assets/models/          # مجسم الرأس التشريحي المضغوط (head_wireframe.json)
+│   ├── lib/                    # النماذج، الخدمات (Kinematics/ESP32/ML Kit/SSE)، المحرك 3D، والشاشات
+│   ├── test/                   # اختبارات وحدوية للكينماتيكا وبروتوكول الحزم
+│   └── README.md               # دليل تشغيل وبناء تطبيق Flutter
+├── Chair_WiFi_Full.ino         # كود Arduino C++ الكامل لمتحكم ESP32 (Core 3.x - Non-Blocking)
+├── eye_tracker.py              # محرك تتبع بؤبؤ العين والرأس بواسطة OpenCV (مع إرسال لا متزامن)
 ├── wheelchair_control.py       # نقطة الانطلاق الشاملة لتشغيل المعالجة البصرية
 ├── haarcascades/               # نماذج Haar Cascade الذكية لاكتشاف الوجه والعين
 │   ├── haarcascade_frontalface_default.xml
 │   ├── haarcascade_eye.xml
 │   └── haarcascade_eye_tree_eyeglasses.xml
 ├── server.ts                   # سيرفر Node.js Express والوسيط التلقائي للـ Wi-Fi و SSE
-├── src/                        # واجهة المستخدم والمحاكي ثلاثي الأبعاد (React + Three.js)
+├── src/                        # واجهة المستخدم والمحاكي ثلاثي الأبعاد (React 19 + Three.js)
 │   ├── components/             # المكونات التفاعلية ولوحات التحكم والإعدادات
 │   ├── services/               # خدمات البث والاتصال بـ ESP32 وتتبع العين
 │   └── types.ts                # تعريفات TypeScript ونماذج البيانات

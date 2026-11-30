@@ -207,7 +207,7 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({
               </span>
             </div>
             <div className="flex justify-between text-[10px] text-zinc-400 font-mono">
-              <span>{motion.pitch > 2 ? 'انحناء للأسفل (خلف)' : motion.pitch < -2 ? 'رفع للأعلى (أمام)' : 'مستوٍ (حيادي)'}</span>
+              <span>{motion.pitch > 2 ? 'انحناء للأمام/الأسفل (أمام F)' : motion.pitch < -2 ? 'رفع للخلف/الأعلى (خلف B)' : 'مستوٍ (حيادي)'}</span>
               <span className="text-zinc-400">[-45° إلى +45°]</span>
             </div>
             <div className="w-full bg-zinc-900/90 h-2 rounded-full overflow-hidden relative border border-zinc-800">
@@ -472,11 +472,11 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({
                   transform: `translate(${
                     activeControlMode === 'eye_only'
                       ? (motion.eyeData?.gazeX ?? 0) * 36
-                      : -Math.max(-36, Math.min(36, (motion.roll / 35) * 36))
+                      : Math.max(-36, Math.min(36, (motion.roll / 35) * 36))
                   }px, ${
                     activeControlMode === 'eye_only'
                       ? (motion.eyeData?.gazeY ?? 0) * 36
-                      : Math.max(-36, Math.min(36, (motion.pitch / 45) * 36))
+                      : -Math.max(-36, Math.min(36, (motion.pitch / 45) * 36))
                   }px)`
                 }}
               />

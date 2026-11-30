@@ -426,6 +426,28 @@ class SerialController {
     return this.simTimer !== null;
   }
 
+  public async writeLine(line: string): Promise<boolean> {
+    if (!this.port || !this.port.writable || this.state !== 'connected') {
+      return false;
+    }
+    const text = line.endsWith('\n') ? line : `${line}\n`;
+    const encoder = new TextEncoder();
+    const writer = this.port.writable.getWriter();
+    try {
+      await writer.write(encoder.encode(text));
+      return true;
+    } catch (err: any) {
+      this.addLog(`Serial write error: ${err?.message || err}`, 'error');
+      return false;
+    } finally {
+      try {
+        writer.releaseLock();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   public injectCustomLine(line: string): boolean {
     const trimmed = line.trim();
     if (!trimmed) return false;

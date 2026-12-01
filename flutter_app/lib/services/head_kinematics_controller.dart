@@ -25,6 +25,12 @@ class HeadKinematicsController extends ChangeNotifier {
   WheelchairCommand _effectiveCommand = WheelchairCommand.stop;
   WheelchairCommand _headCommand = WheelchairCommand.stop;
   WheelchairCommand _eyeCommand = WheelchairCommand.stop;
+  WheelchairCommand _voiceCommand = WheelchairCommand.stop;
+
+  bool _voiceLatched = false;
+  bool _voiceActive = false;
+  int _voiceCommandAtMs = 0;
+  int _voiceTtlMs = 1600;
 
   Timer? _autopilotTimer;
   double _autopilotTime = 0.0;
@@ -42,6 +48,8 @@ class HeadKinematicsController extends ChangeNotifier {
         command: _effectiveCommand,
         headCommand: _headCommand,
         eyeCommand: _eyeCommand,
+        voiceCommand: voiceCommand,
+        voiceActive: _voiceActive,
         controlMode: _controlMode,
         source: _source,
         eyeData: _latestEyeData,
@@ -54,7 +62,42 @@ class HeadKinematicsController extends ChangeNotifier {
   bool get isAutopilotRunning => _autopilotTimer != null;
   double get smoothGazeX => _currentGazeX;
   double get smoothGazeY => _currentGazeY;
+  bool get isVoiceCommandActive => _voiceActive;
+  int get voiceCommandTtlMs => _voiceTtlMs;
+
+  /// The currently valid spoken command (STOP when expired or never spoken).
+  WheelchairCommand get voiceCommand =>
+      _voiceActive ? _voiceCommand : WheelchairCommand.stop;
+
   List<CommandAuditEntry> get auditLogs => List.unmodifiable(_auditLogs);
+
+  /// Registers a freshly recognized spoken command with an automatic
+  /// safety expiry ([ttlMs]) so a dropped microphone can never leave the
+  /// chair driving on a stale command.
+  void setVoiceCommand(
+    WheelchairCommand command, {
+    int ttlMs = 1600,
+    int? timestampMs,
+  }) {
+    if (_autopilotTimer != null) stopAutopilot();
+    _voiceCommand = command;
+    _voiceTtlMs = ttlMs.clamp(300, 10000);
+    _voiceCommandAtMs = timestampMs ?? DateTime.now().millisecondsSinceEpoch;
+    _voiceLatched = true;
+    _voiceActive = command != WheelchairCommand.stop;
+    if (_voiceActive) _source = ControlSource.voice;
+    _evaluateCommands();
+    notifyListeners();
+  }
+
+  /// Immediately drops any spoken command (used on disconnect / E-STOP).
+  void clearVoiceCommand() {
+    _voiceCommand = WheelchairCommand.stop;
+    _voiceLatched = false;
+    _voiceActive = false;
+    _evaluateCommands();
+    notifyListeners();
+  }
 
   void updateConfig(SimulationConfig updated) {
     _config = updated;
@@ -65,7 +108,8 @@ class HeadKinematicsController extends ChangeNotifier {
   void setControlMode(WheelchairControlMode mode) {
     if (_controlMode == mode) return;
     _controlMode = mode;
-    if (mode == WheelchairControlMode.eyeOnly &&
+    if ((mode == WheelchairControlMode.eyeOnly ||
+            mode == WheelchairControlMode.voiceOnly) &&
         (_source == ControlSource.mlKitCamera ||
             _source == ControlSource.remotePython)) {
       _targetPitch = 0.0;
@@ -197,6 +241,9 @@ class HeadKinematicsController extends ChangeNotifier {
     _currentGazeX = 0.0;
     _currentGazeY = 0.0;
     _source = ControlSource.manual;
+    _voiceCommand = WheelchairCommand.stop;
+    _voiceLatched = false;
+    _voiceActive = false;
     _latestEyeData = EyeTrackingData.initial();
     _evaluateCommands();
     notifyListeners();
@@ -304,6 +351,17 @@ class HeadKinematicsController extends ChangeNotifier {
   void _evaluateCommands() {
     final prevEffective = _effectiveCommand;
 
+    // 0. Expire stale spoken commands (safety timeout, never latch forever)
+    if (_voiceLatched) {
+      final ageMs = DateTime.now().millisecondsSinceEpoch - _voiceCommandAtMs;
+      final fresh = ageMs >= 0 && ageMs <= _voiceTtlMs;
+      _voiceActive = fresh && _voiceCommand != WheelchairCommand.stop;
+      if (!fresh) _voiceLatched = false;
+    } else {
+      _voiceActive = false;
+    }
+    final vCmd = _voiceActive ? _voiceCommand : WheelchairCommand.stop;
+
     // 1. Evaluate independent Head Command (+Pitch = Forward, +Roll = Right)
     final p = _currentPitch;
     final r = _currentRoll;
@@ -335,21 +393,34 @@ class HeadKinematicsController extends ChangeNotifier {
     _eyeCommand = eCmd;
 
     // 3. Arbitrate Effective Wheelchair Command according to Control Mode
+    WheelchairCommand base = WheelchairCommand.stop;
     switch (_controlMode) {
       case WheelchairControlMode.eyeOnly:
-        _effectiveCommand = eCmd;
+        base = eCmd;
         break;
       case WheelchairControlMode.headOnly:
-        _effectiveCommand = hCmd;
+        base = hCmd;
         break;
       case WheelchairControlMode.fusedHeadEye:
         if (!_latestEyeData.eyeOpen) {
-          _effectiveCommand = WheelchairCommand.stop;
+          base = WheelchairCommand.stop;
         } else {
-          _effectiveCommand = eCmd != WheelchairCommand.stop ? eCmd : hCmd;
+          base = eCmd != WheelchairCommand.stop ? eCmd : hCmd;
         }
         break;
+      case WheelchairControlMode.voiceOnly:
+        base = vCmd;
+        break;
     }
+
+    // 4. A spoken STOP / E-STOP always overrides every other control mode.
+    if (_controlMode != WheelchairControlMode.voiceOnly &&
+        _voiceLatched &&
+        _voiceCommand == WheelchairCommand.stop) {
+      base = WheelchairCommand.stop;
+    }
+
+    _effectiveCommand = base;
 
     if (_effectiveCommand != prevEffective) {
       _appendAuditEntry();
@@ -368,7 +439,8 @@ class HeadKinematicsController extends ChangeNotifier {
         command: _effectiveCommand,
         sourceLabel: _controlMode.arLabel,
         detail:
-            'العين:${_eyeCommand.code} | الرأس:P=${_currentPitch.toStringAsFixed(1)}° (${_headCommand.code})',
+            'العين:${_eyeCommand.code} | الرأس:P=${_currentPitch.toStringAsFixed(1)}° (${_headCommand.code})'
+            '${_voiceActive ? ' | صوت:${_voiceCommand.code}' : ''}',
       ),
     );
     if (_auditLogs.length > _maxAuditLogs) {

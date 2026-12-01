@@ -7,6 +7,7 @@ import 'services/esp32_transport_service.dart';
 import 'services/head_kinematics_controller.dart';
 import 'services/mlkit_eye_head_tracker.dart';
 import 'services/remote_server_sync_service.dart';
+import 'services/voice_command_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -27,16 +28,28 @@ Future<void> main() async {
   final esp32Service = Esp32TransportService();
   await esp32Service.init();
 
-  runApp(SmartWheelchairApp(esp32Service: esp32Service));
+  // Loads saved voice preferences only — the microphone permission dialog is
+  // deferred until the user actually taps the voice button.
+  final voiceService = VoiceCommandService();
+  await voiceService.init();
+
+  runApp(
+    SmartWheelchairApp(
+      esp32Service: esp32Service,
+      voiceService: voiceService,
+    ),
+  );
 }
 
 class SmartWheelchairApp extends StatelessWidget {
   const SmartWheelchairApp({
     super.key,
     required this.esp32Service,
+    required this.voiceService,
   });
 
   final Esp32TransportService esp32Service;
+  final VoiceCommandService voiceService;
 
   @override
   Widget build(BuildContext context) {
@@ -53,6 +66,9 @@ class SmartWheelchairApp extends StatelessWidget {
         ),
         ChangeNotifierProvider<RemoteServerSyncService>(
           create: (_) => RemoteServerSyncService(),
+        ),
+        ChangeNotifierProvider<VoiceCommandService>.value(
+          value: voiceService,
         ),
       ],
       child: MaterialApp(

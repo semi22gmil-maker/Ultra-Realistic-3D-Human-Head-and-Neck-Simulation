@@ -7,6 +7,7 @@ import '../services/head_kinematics_controller.dart';
 import '../services/mlkit_eye_head_tracker.dart';
 import '../services/remote_server_sync_service.dart';
 import 'telemetry_radar_widget.dart';
+import 'voice_control_panel.dart';
 
 class ControlDockPanel extends StatefulWidget {
   const ControlDockPanel({
@@ -45,32 +46,43 @@ class _ControlDockPanelState extends State<ControlDockPanel> {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        // Top segmented tab switcher
+        // Top segmented tab switcher (scrolls horizontally on narrow phones)
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-          child: Row(
-            children: [
-              _TabChip(
-                label: 'القيادة',
-                icon: Icons.gamepad_rounded,
-                selected: _selectedTab == 0,
-                onTap: () => setState(() => _selectedTab = 0),
-              ),
-              const SizedBox(width: 6),
-              _TabChip(
-                label: 'القياس',
-                icon: Icons.radar_rounded,
-                selected: _selectedTab == 1,
-                onTap: () => setState(() => _selectedTab = 1),
-              ),
-              const SizedBox(width: 6),
-              _TabChip(
-                label: 'التتبع',
-                icon: Icons.visibility_rounded,
-                selected: _selectedTab == 2,
-                onTap: () => setState(() => _selectedTab = 2),
-              ),
-            ],
+          child: SizedBox(
+            height: 38,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                _TabChip(
+                  label: 'القيادة',
+                  icon: Icons.gamepad_rounded,
+                  selected: _selectedTab == 0,
+                  onTap: () => setState(() => _selectedTab = 0),
+                ),
+                const SizedBox(width: 6),
+                _TabChip(
+                  label: 'القياس',
+                  icon: Icons.radar_rounded,
+                  selected: _selectedTab == 1,
+                  onTap: () => setState(() => _selectedTab = 1),
+                ),
+                const SizedBox(width: 6),
+                _TabChip(
+                  label: 'التتبع',
+                  icon: Icons.visibility_rounded,
+                  selected: _selectedTab == 2,
+                  onTap: () => setState(() => _selectedTab = 2),
+                ),
+                const SizedBox(width: 6),
+                _TabChip(
+                  label: 'الصوت',
+                  icon: Icons.mic_rounded,
+                  selected: _selectedTab == 3,
+                  onTap: () => setState(() => _selectedTab = 3),
+                ),
+              ],
+            ),
           ),
         ),
         const Divider(height: 1),
@@ -82,6 +94,7 @@ class _ControlDockPanelState extends State<ControlDockPanel> {
               if (_selectedTab == 0) _buildControlTab(context),
               if (_selectedTab == 1) _buildTelemetryTab(context),
               if (_selectedTab == 2) _buildTrackingSourcesTab(context),
+              if (_selectedTab == 3) const VoiceControlPanel(),
             ],
           ),
         ),
@@ -100,17 +113,23 @@ class _ControlDockPanelState extends State<ControlDockPanel> {
         // 1. Control Mode Arbitration Selector
         const _SectionLabel(title: 'وضع التحكيم والقيادة (Control Mode)'),
         const SizedBox(height: 6),
-        Row(
-          children: WheelchairControlMode.values.map((mode) {
-            final active = head.controlMode == mode;
-            return Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 3),
+        SizedBox(
+          height: 38,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: WheelchairControlMode.values.map((mode) {
+              final active = head.controlMode == mode;
+              return Padding(
+                padding: const EdgeInsetsDirectional.only(end: 6),
                 child: InkWell(
                   onTap: () => head.setControlMode(mode),
                   borderRadius: BorderRadius.circular(10),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    width: 112,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 8,
+                    ),
                     decoration: BoxDecoration(
                       color: active
                           ? AppColors.cyan.withAlpha(46)
@@ -123,17 +142,20 @@ class _ControlDockPanelState extends State<ControlDockPanel> {
                     alignment: Alignment.center,
                     child: Text(
                       mode.arLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 10.5,
                         fontWeight: FontWeight.w700,
                         color: active ? AppColors.cyan : AppColors.textSecondary,
                       ),
                     ),
                   ),
                 ),
-              ),
-            );
-          }).toList(),
+              );
+            }).toList(),
+          ),
         ),
 
         const SizedBox(height: 14),
@@ -744,7 +766,8 @@ class _TabChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
+    return SizedBox(
+      width: 86,
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(10),
@@ -764,14 +787,16 @@ class _TabChip extends StatelessWidget {
             children: [
               Icon(
                 icon,
-                size: 15,
+                size: 14,
                 color: selected ? AppColors.cyan : AppColors.textMuted,
               ),
-              const SizedBox(width: 5),
+              const SizedBox(width: 4),
               Text(
                 label,
+                maxLines: 1,
+                overflow: TextOverflow.clip,
                 style: TextStyle(
-                  fontSize: 12,
+                  fontSize: 11,
                   fontWeight: FontWeight.w700,
                   color: selected ? AppColors.cyan : AppColors.textSecondary,
                 ),

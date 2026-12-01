@@ -24,6 +24,10 @@
     <true/>
     <key>NSCameraUsageDescription</key>
     <string>نحتاج إلى الكاميرا الأمامية لتتبع بؤبؤ العين وحركة الرأس وفرملة الأمان الحيوية للكرسي المتحرك.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>نحتاج إلى الميكروفون لتشغيل أوامر القيادة الصوتية للكرسي المتحرك (تقدم، توقف، يمين، يسار).</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>نحتاج إلى التعرف على الكلام لتحويل أوامرك المنطوقة إلى أوامر قيادة للكرسي المتحرك.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>نحتاج إلى البلوتوث للاتصال المباشر بوحدة ESP32 وإرسال أوامر قيادة الكرسي المتحرك.</string>
     <key>NSBluetoothPeripheralUsageDescription</key>

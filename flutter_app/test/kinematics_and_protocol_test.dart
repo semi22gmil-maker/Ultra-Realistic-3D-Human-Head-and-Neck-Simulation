@@ -6,7 +6,9 @@ import 'package:smart_wheelchair_3d/models/head_mesh_model.dart';
 import 'package:smart_wheelchair_3d/models/motion_models.dart';
 import 'package:smart_wheelchair_3d/services/esp32_transport_service.dart';
 import 'package:smart_wheelchair_3d/services/head_kinematics_controller.dart';
+import 'package:smart_wheelchair_3d/models/voice_models.dart';
 import 'package:smart_wheelchair_3d/services/mlkit_eye_head_tracker.dart';
+import 'package:smart_wheelchair_3d/services/voice_command_parser.dart';
 
 void main() {
   group('HeadKinematicsController — Unified Sign Convention & Arbitration', () {
@@ -264,4 +266,225 @@ void main() {
       expect(rules, contains('-keep class com.google_mlkit_face_detection.**'));
     });
   });
+
+  group('VoiceCommandParser — Arabic & English phrase matching', () {
+    test('Arabic drive commands map to the correct wheelchair commands', () {
+      expect(
+        VoiceCommandParser.parse('تقدم للأمام')?.command,
+        WheelchairCommand.forward,
+      );
+      expect(
+        VoiceCommandParser.parse('إلى الأمام')?.command,
+        WheelchairCommand.forward,
+      );
+      expect(
+        VoiceCommandParser.parse('رجوع للخلف')?.command,
+        WheelchairCommand.backward,
+      );
+      expect(
+        VoiceCommandParser.parse('يسار')?.command,
+        WheelchairCommand.left,
+      );
+      expect(
+        VoiceCommandParser.parse('يمين')?.command,
+        WheelchairCommand.right,
+      );
+      expect(
+        VoiceCommandParser.parse('توقف')?.action,
+        VoiceActionType.stop,
+      );
+    });
+
+    test('Diacritics, tatweel and alef/haa variants are normalized away', () {
+      expect(VoiceCommandParser.normalize('أَمَام'), 'امام');
+      expect(VoiceCommandParser.normalize('تـقـدم'), 'تقدم');
+      expect(VoiceCommandParser.normalize('معايرة'), 'معايره');
+      expect(
+        VoiceCommandParser.parse('أَمَام')?.command,
+        WheelchairCommand.forward,
+      );
+    });
+
+    test('English drive commands work with the en_US locale', () {
+      expect(
+        VoiceCommandParser.parse('go forward')?.command,
+        WheelchairCommand.forward,
+      );
+      expect(
+        VoiceCommandParser.parse('stop')?.action,
+        VoiceActionType.stop,
+      );
+      expect(
+        VoiceCommandParser.parse('turn left')?.command,
+        WheelchairCommand.left,
+      );
+      expect(
+        VoiceCommandParser.parse('backward')?.command,
+        WheelchairCommand.backward,
+      );
+    });
+
+    test('Emergency commands beat plain stop and cancel is distinct', () {
+      expect(
+        VoiceCommandParser.parse('طوارئ')?.action,
+        VoiceActionType.emergencyStop,
+      );
+      expect(
+        VoiceCommandParser.parse('إلغاء الطوارئ')?.action,
+        VoiceActionType.emergencyClear,
+      );
+      expect(
+        VoiceCommandParser.parse('emergency')?.action,
+        VoiceActionType.emergencyStop,
+      );
+    });
+
+    test('Calibration, reset, speed and mode-switch phrases are supported', () {
+      expect(
+        VoiceCommandParser.parse('تصفير')?.action,
+        VoiceActionType.calibrate,
+      );
+      expect(
+        VoiceCommandParser.parse('توسيط')?.action,
+        VoiceActionType.reset,
+      );
+      expect(
+        VoiceCommandParser.parse('أسرع')?.action,
+        VoiceActionType.speedUp,
+      );
+      expect(
+        VoiceCommandParser.parse('أبطأ')?.action,
+        VoiceActionType.speedDown,
+      );
+      expect(
+        VoiceCommandParser.parse('وضع الصوت')?.mode,
+        WheelchairControlMode.voiceOnly,
+      );
+      expect(
+        VoiceCommandParser.parse('الوضع الهجين')?.mode,
+        WheelchairControlMode.fusedHeadEye,
+      );
+    });
+
+    test('Low confidence, wake-word gating and negation never actuate', () {
+      expect(
+        VoiceCommandParser.parse('تقدم', confidence: 0.2, minConfidence: 0.45),
+        isNull,
+      );
+      // -1 means the platform reported no confidence at all.
+      expect(
+        VoiceCommandParser.parse('تقدم', confidence: -1)?.command,
+        WheelchairCommand.forward,
+      );
+      expect(
+        VoiceCommandParser.parse('تقدم', requireWakeWord: true),
+        isNull,
+      );
+      expect(
+        VoiceCommandParser.parse('يا كرسي تقدم', requireWakeWord: true)?.command,
+        WheelchairCommand.forward,
+      );
+      expect(VoiceCommandParser.parse('لا توقف'), isNull);
+      expect(VoiceCommandParser.parse('الطقس جميل اليوم'), isNull);
+    });
+  });
+
+  group('Voice control — kinematics arbitration & safety timeout', () {
+    test('voice_only mode drives the chair and expires after the TTL', () {
+      final ctrl = HeadKinematicsController();
+      ctrl.setControlMode(WheelchairControlMode.voiceOnly);
+      final now = DateTime.now().millisecondsSinceEpoch;
+
+      ctrl.setVoiceCommand(
+        WheelchairCommand.forward,
+        ttlMs: 1500,
+        timestampMs: now,
+      );
+      expect(ctrl.motionData.command, WheelchairCommand.forward);
+      expect(ctrl.motionData.voiceActive, isTrue);
+      expect(ctrl.motionData.source, ControlSource.voice);
+
+      ctrl.stepAnimation(0.016);
+      expect(ctrl.motionData.command, WheelchairCommand.forward);
+
+      // Simulate a dropped microphone: the command is older than its TTL.
+      ctrl.setVoiceCommand(
+        WheelchairCommand.forward,
+        ttlMs: 1500,
+        timestampMs: now - 5000,
+      );
+      expect(ctrl.motionData.command, WheelchairCommand.stop);
+      expect(ctrl.motionData.voiceActive, isFalse);
+
+      ctrl.dispose();
+    });
+
+    test('spoken stop overrides eye/head control, drive does not hijack it', () {
+      final ctrl = HeadKinematicsController();
+      ctrl.setControlMode(WheelchairControlMode.fusedHeadEye);
+      ctrl.setManualHead(pitch: 22.0, roll: 0.0);
+      for (int i = 0; i < 60; i++) {
+        ctrl.stepAnimation(0.016);
+      }
+      expect(ctrl.motionData.command, WheelchairCommand.forward);
+
+      final now = DateTime.now().millisecondsSinceEpoch;
+      ctrl.setVoiceCommand(
+        WheelchairCommand.stop,
+        ttlMs: 1500,
+        timestampMs: now,
+      );
+      expect(ctrl.motionData.command, WheelchairCommand.stop);
+
+      ctrl.setVoiceCommand(
+        WheelchairCommand.left,
+        ttlMs: 1500,
+        timestampMs: now,
+      );
+      expect(ctrl.motionData.command, isNot(WheelchairCommand.left));
+
+      ctrl.dispose();
+    });
+
+    test('voice_only mode is parsed from the API value', () {
+      expect(
+        WheelchairControlMode.fromApi('voice_only'),
+        WheelchairControlMode.voiceOnly,
+      );
+    });
+
+    test('VoiceControlSettings survives a JSON round-trip', () {
+      const settings = VoiceControlSettings(
+        language: VoiceLanguage.english,
+        continuousListening: false,
+        requireWakeWord: true,
+        minConfidence: 0.62,
+        commandTtlMs: 2200,
+        onDeviceOnly: true,
+      );
+      final restored = VoiceControlSettings.fromJson(settings.toJson());
+      expect(restored.language, VoiceLanguage.english);
+      expect(restored.continuousListening, isFalse);
+      expect(restored.requireWakeWord, isTrue);
+      expect(restored.minConfidence, closeTo(0.62, 0.001));
+      expect(restored.commandTtlMs, 2200);
+      expect(restored.onDeviceOnly, isTrue);
+      expect(restored.wakeWords, VoiceControlSettings.defaultWakeWords);
+    });
+
+    test('Android & iOS declare the microphone / speech permissions', () {
+      final manifest =
+          File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+      expect(manifest, contains('android.permission.RECORD_AUDIO'));
+      expect(manifest, contains('android.speech.RecognitionService'));
+
+      final plist = File('ios/Runner/Info.plist').readAsStringSync();
+      expect(plist, contains('NSSpeechRecognitionUsageDescription'));
+      expect(plist, contains('NSMicrophoneUsageDescription'));
+
+      final pubspec = File('pubspec.yaml').readAsStringSync();
+      expect(pubspec, contains('speech_to_text'));
+    });
+  });
+
 }

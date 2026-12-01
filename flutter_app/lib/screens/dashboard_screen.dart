@@ -3,10 +3,12 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../core/theme/app_theme.dart';
 import '../models/motion_models.dart';
+import '../models/voice_models.dart';
 import '../services/esp32_transport_service.dart';
 import '../services/head_kinematics_controller.dart';
 import '../services/mlkit_eye_head_tracker.dart';
 import '../services/remote_server_sync_service.dart';
+import '../services/voice_command_service.dart';
 import '../widgets/camera_pip_overlay.dart';
 import '../widgets/control_dock_sheet.dart';
 import '../widgets/head_3d_viewport.dart';
@@ -25,17 +27,73 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   late final HeadKinematicsController _headController;
   late final Esp32TransportService _esp32Service;
+  late final VoiceCommandService _voiceService;
 
   @override
   void initState() {
     super.initState();
     _headController = context.read<HeadKinematicsController>();
     _esp32Service = context.read<Esp32TransportService>();
+    _voiceService = context.read<VoiceCommandService>();
     _headController.addListener(_syncMotionToEsp32);
+    _voiceService.onCommand = _applyVoiceCommand;
   }
 
   void _syncMotionToEsp32() {
     _esp32Service.updateFromMotion(_headController.motionData);
+  }
+
+  /// Routes a decoded spoken command into the kinematics / ESP32 controllers.
+  void _applyVoiceCommand(VoiceParseResult result) {
+    final ttl = _voiceService.settings.commandTtlMs;
+    switch (result.action) {
+      case VoiceActionType.drive:
+      case VoiceActionType.stop:
+        _headController.setVoiceCommand(result.command, ttlMs: ttl);
+        break;
+      case VoiceActionType.emergencyStop:
+        _headController.setVoiceCommand(WheelchairCommand.stop, ttlMs: ttl);
+        if (!_esp32Service.isEmergencyStop) {
+          unawaited(_esp32Service.toggleEmergencyStop());
+        }
+        break;
+      case VoiceActionType.emergencyClear:
+        if (_esp32Service.isEmergencyStop) {
+          unawaited(_esp32Service.toggleEmergencyStop());
+        }
+        break;
+      case VoiceActionType.calibrate:
+        _headController.calibrateZero();
+        break;
+      case VoiceActionType.reset:
+        _headController.resetToNeutral();
+        break;
+      case VoiceActionType.speedUp:
+        final faster =
+            ((_esp32Service.config.maxSpeedPercent + 10).clamp(20, 100)).toInt();
+        unawaited(
+          _esp32Service.updateConfig(
+            _esp32Service.config.copyWith(maxSpeedPercent: faster),
+          ),
+        );
+        break;
+      case VoiceActionType.speedDown:
+        final slower =
+            ((_esp32Service.config.maxSpeedPercent - 10).clamp(20, 100)).toInt();
+        unawaited(
+          _esp32Service.updateConfig(
+            _esp32Service.config.copyWith(maxSpeedPercent: slower),
+          ),
+        );
+        break;
+      case VoiceActionType.modeSelect:
+        final mode = result.mode;
+        if (mode != null) _headController.setControlMode(mode);
+        break;
+      case VoiceActionType.autopilotToggle:
+        _headController.toggleAutopilot();
+        break;
+    }
   }
 
   Future<void> _startOnDeviceCamera() async {
@@ -77,6 +135,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   @override
   void dispose() {
     _headController.removeListener(_syncMotionToEsp32);
+    if (_voiceService.onCommand == _applyVoiceCommand) {
+      _voiceService.onCommand = null;
+    }
     super.dispose();
   }
 
@@ -172,6 +233,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final head = context.watch<HeadKinematicsController>();
     final esp = context.watch<Esp32TransportService>();
     final mlkit = context.watch<MlKitEyeHeadTracker>();
+    final voice = context.watch<VoiceCommandService>();
     final motion = head.motionData;
     final motor = esp.motorState;
     final espStatus = esp.status;
@@ -277,6 +339,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           await _startOnDeviceCamera();
                         }
                       },
+                    ),
+                    const SizedBox(width: 6),
+                    // Quick Voice-Control Button
+                    _TopActionIcon(
+                      icon: voice.isListening
+                          ? Icons.mic_rounded
+                          : Icons.mic_none_rounded,
+                      active: voice.isListening,
+                      activeColor: AppColors.amber,
+                      tooltip: 'تشغيل / إيقاف التحكم الصوتي',
+                      onTap: () => unawaited(voice.toggleListening()),
                     ),
                     const SizedBox(width: 6),
                     // Quick ESP32 Settings & Status Pill

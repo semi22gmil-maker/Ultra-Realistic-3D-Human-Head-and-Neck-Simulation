@@ -126,15 +126,15 @@ jobs:
             done
             exit $STATUS
           fi
-          cp build/app/outputs/flutter-apk/app-release.apk ../Smart-Wheelchair-3D-v2.2.0.apk
-          ls -lh ../Smart-Wheelchair-3D-v2.2.0.apk
+          cp build/app/outputs/flutter-apk/app-release.apk ../Smart-Wheelchair-3D-v2.3.0.apk
+          ls -lh ../Smart-Wheelchair-3D-v2.3.0.apk
 
       - name: Verify R8 ML Kit keep rules & native JNI libraries in Release APK
         run: |
           python3 - <<'PY'
           import os, sys, zipfile
 
-          apk_path = "../Smart-Wheelchair-3D-v2.2.0.apk"
+          apk_path = "../Smart-Wheelchair-3D-v2.3.0.apk"
           with zipfile.ZipFile(apk_path, "r") as zf:
               names = zf.namelist()
           jni_libs = [n for n in names if "libface_detector" in n]
@@ -206,24 +206,51 @@ jobs:
           print(f"::notice::R8_VERIFY: cfg={cfg_status} usage={usage_status} dex={len(dex_files)} jni={jni_libs}")
           PY
 
+      - name: Verify voice-control permissions in merged manifest
+        run: |
+          python3 - <<'PY'
+          import glob, os, sys
+
+          candidates = glob.glob(
+              "build/app/intermediates/**/AndroidManifest.xml", recursive=True
+          )
+          merged = [p for p in candidates if "merge" in p or "merged" in p]
+          target = merged[0] if merged else (candidates[0] if candidates else None)
+          if target is None:
+              print("::notice::VOICE_VERIFY: merged manifest not found (skipped)")
+              sys.exit(0)
+
+          text = open(target, "r", encoding="utf-8", errors="replace").read()
+          has_audio = "android.permission.RECORD_AUDIO" in text
+          has_query = "android.speech.RecognitionService" in text
+          print(f"::notice::VOICE_VERIFY: manifest={os.path.basename(target)} "
+                f"RECORD_AUDIO={has_audio} speech_query={has_query}")
+          if not has_audio:
+              print("::error::VOICE_VERIFY: RECORD_AUDIO permission missing from merged manifest")
+              sys.exit(1)
+          if not has_query:
+              print("::error::VOICE_VERIFY: android.speech.RecognitionService <queries> missing")
+              sys.exit(1)
+          PY
+
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Smart-Wheelchair-3D-APK-v2.2.0
-          path: Smart-Wheelchair-3D-v2.2.0.apk
+          name: Smart-Wheelchair-3D-APK-v2.3.0
+          path: Smart-Wheelchair-3D-v2.3.0.apk
           retention-days: 30
 
       - name: Publish Direct Download APK Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v2.2.0-flutter"
+          TAG="v2.3.0-flutter"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" ../Smart-Wheelchair-3D-v2.2.0.apk --clobber
+            gh release upload "$TAG" ../Smart-Wheelchair-3D-v2.3.0.apk --clobber
           else
-            gh release create "$TAG" ../Smart-Wheelchair-3D-v2.2.0.apk \
+            gh release create "$TAG" ../Smart-Wheelchair-3D-v2.3.0.apk \
               --target "${{ github.ref_name }}" \
-              --title "Smart Wheelchair 3D — Flutter Android App (v2.2.0)" \
-              --notes "الإصدار v2.2.0: إصلاح جذري لخطأ InputImageConverterError (NullPointerException: Object.getClass()) على إصدارات Release APK عبر إضافة قواعد Android R8/ProGuard للحفاظ على مُسجّلات ML Kit و Firebase ComponentRegistrar ومنع حذفها أثناء الضغط، مع ترقية google_mlkit_face_detection إلى 0.13.x والتحقق التلقائي من ملفات R8 ومكتبات libface_detector_v2_jni.so داخل الـ APK." \
+              --title "Smart Wheelchair 3D — Flutter Android App (v2.3.0)" \
+              --notes "الإصدار v2.3.0: إضافة التحكم الكامل بالصوت (تعرف على الكلام بالعربية والإنجليزية عبر speech_to_text 7.3.0) مع أوامر قيادة منطوقة (تقدم/رجوع/يمين/يسار/توقف)، أوامر طوارئ فورية، تصفير ومعايرة وتوسيط، زيادة/تقليل السرعة، وتبديل أوضاع التحكم بالصوت، ووضع قيادة صوتية مستقل مع مهلة أمان تلقائية (TTL) تعيد الكرسي للتوقف عند انقطاع الصوت. يشمل أيضاً إصلاح R8 لـ ML Kit من الإصدار v2.2.0." \
               --prerelease
           fi

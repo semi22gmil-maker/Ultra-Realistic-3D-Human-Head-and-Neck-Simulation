@@ -270,6 +270,10 @@ python wheelchair_control.py
 
 راجع التفاصيل الكاملة وخطوات البناء في [`flutter_app/README.md`](./flutter_app/README.md).
 
+📄 **دليل الشرح الكامل (PDF عربي):** [`docs/Smart-Wheelchair-3D-App-Guide-AR.pdf`](./docs/Smart-Wheelchair-3D-App-Guide-AR.pdf) — يشرح فكرة التطبيق، والجهات المستفيدة منه، ومعمارية النظام، والمزايا، وطبقات الأمان، ونتائج الاختبار.
+
+لإعادة توليد الملف: `python3 docs/generate_app_guide_pdf.py` (يتطلب `fpdf2` و `arabic-reshaper` و `python-bidi`).
+
 <br/>
 
 ---

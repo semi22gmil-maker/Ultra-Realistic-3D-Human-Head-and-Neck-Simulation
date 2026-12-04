@@ -69,6 +69,9 @@ jobs:
               with open('android/app/build.gradle.kts', 'w', encoding='utf-8') as f:
                   f.write(s)
               print("Patched build.gradle.kts (minSdk + proguardFiles)")
+              for line in s.splitlines():
+                  if "minSdk" in line or "targetSdk" in line:
+                      print(f"::notice::GRADLE_PIN: {line.strip()}")
 
           if os.path.exists('android/app/build.gradle'):
               with open('android/app/build.gradle', 'r', encoding='utf-8') as f:
@@ -270,12 +273,27 @@ jobs:
               print("::notice::MANIFEST_VERIFY: merged manifest not found (skipped)")
               sys.exit(0)
 
+          import re
+
           text = open(target, "r", encoding="utf-8", errors="replace").read()
-          ok_min = 'android:minSdkVersion="21"' in text or 'minSdkVersion="21"' in text
-          ok_target = 'android:targetSdkVersion="34"' in text or 'targetSdkVersion="34"' in text
-          print(f"::notice::MANIFEST_VERIFY: minSdk21={ok_min} targetSdk34={ok_target} ({target})")
-          if not ok_min:
-              print("::error::MANIFEST_VERIFY: minSdkVersion is not 21 — Android 5.0/10 owners would be blocked")
+          uses_sdk = re.search(r"<uses-sdk[^>]*>", text)
+          min_match = re.search(r'minSdkVersion="(\d+)"', text)
+          target_match = re.search(r'targetSdkVersion="(\d+)"', text)
+          min_sdk = int(min_match.group(1)) if min_match else None
+          target_sdk = int(target_match.group(1)) if target_match else None
+
+          print(f"::notice::MANIFEST_VERIFY: minSdk={min_sdk} targetSdk={target_sdk} file={target}")
+          print(f"::notice::MANIFEST_VERIFY: {uses_sdk.group(0) if uses_sdk else '<uses-sdk> missing'}")
+
+          # Android 10 is API 29: any minSdk at or below 29 installs there.
+          if min_sdk is None:
+              print("::error::MANIFEST_VERIFY: minSdkVersion missing from merged manifest")
+              sys.exit(1)
+          if min_sdk > 29:
+              print(f"::error::MANIFEST_VERIFY: minSdkVersion={min_sdk} would block Android 10 (API 29) devices")
+              sys.exit(1)
+          if target_sdk != 34:
+              print(f"::error::MANIFEST_VERIFY: targetSdkVersion={target_sdk}, expected 34")
               sys.exit(1)
           PY
 

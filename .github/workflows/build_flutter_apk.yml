@@ -249,7 +249,13 @@ jobs:
                   sys.exit(1)
               usage_status = "0_stripped"
 
-          print(f"::notice::R8_VERIFY: cfg={cfg_status} usage={usage_status} dex={len(dex_files)} jni={jni_libs}")
+          universal = next(a for a in apks if a.endswith("-universal.apk"))
+          with zipfile.ZipFile(universal, "r") as zf:
+              universal_names = zf.namelist()
+          dex_files = [n for n in universal_names if n.endswith(".dex")]
+          jni_libs = [n for n in universal_names if "libface_detector" in n]
+          print(f"::notice::R8_VERIFY: cfg={cfg_status} usage={usage_status} "
+                f"dex={len(dex_files)} jni={len(jni_libs)}")
           PY
 
       - name: Verify minSdk 21 / targetSdk 34 in merged manifest

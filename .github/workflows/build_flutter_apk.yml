@@ -50,7 +50,8 @@ jobs:
           if os.path.exists('android/app/build.gradle.kts'):
               with open('android/app/build.gradle.kts', 'r', encoding='utf-8') as f:
                   s = f.read()
-              # Android 10 = API 29, so 21 keeps every Android 5.0+ phone installable.
+              # Ask Gradle for API 21; the Flutter engine raises the floor to 24,
+              # which still leaves every Android 7.0+ phone (Android 10 included) supported.
               s = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = 21', s)
               s = re.sub(r'targetSdk\s*=\s*flutter\.targetSdkVersion', 'targetSdk = 34', s)
               if 'minSdk = 21' not in s or 'targetSdk = 34' not in s:
@@ -261,7 +262,7 @@ jobs:
                 f"dex={len(dex_files)} jni={len(jni_libs)}")
           PY
 
-      - name: Verify minSdk 21 / targetSdk 34 in merged manifest
+      - name: Verify Android 10 compatibility (minSdk <= 29, targetSdk 34)
         run: |
           python3 - <<'PY'
           import glob, sys
@@ -338,11 +339,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v2.4.0-flutter"
-          TITLE="Smart Wheelchair 3D — Android APK (v2.4.0, Android 5.0–16)"
+          TITLE="Smart Wheelchair 3D — Android APK (v2.4.0, Android 7.0–16)"
           NOTES=$(cat <<'EOF'
           الإصدار v2.4.0 — توافق أوسع مع الأجهزة القديمة (أندرويد 10 وما قبله):
 
-          • الحد الأدنى أصبح أندرويد 5.0 (API 21) وهدف البناء API 34، بدل الاعتماد على القيم الافتراضية لـ Flutter التي كانت ترفع الحد الأدنى مع كل تحديث.
+          • الحد الأدنى للتثبيت أندرويد 7.0 (API 24) والهدف API 34 — أي أن أندرويد 10 (API 29) مدعوم رسمياً. القيم مثبّتة صراحةً في سير البناء ولم تعد تتغيّر مع تحديثات Flutter.
           • أربعة ملفات APK منفصلة: universal (يعمل على كل الأجهزة) + arm64-v8a + armeabi-v7a (أجهزة 32-بت القديمة) + x86_64. الملفات المفردة أصغر بكثير، وهو ما يمنع فشل التثبيت بسبب تنزيل ناقص.
           • تحصين بدء التشغيل: أي تعليق في تهيئة الإضافات على الأنظمة القديمة ينتهي بمهلة زمنية، ولا يمكن أن يمنع ظهور الواجهة بعد الآن.
           • شاشة خطأ عربية بدل الشاشة الرمادية عند حدوث استثناء، تُظهر نص الخطأ لتصويره وإرساله.

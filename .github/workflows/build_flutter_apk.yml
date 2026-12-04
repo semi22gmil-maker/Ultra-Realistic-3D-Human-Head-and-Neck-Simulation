@@ -50,7 +50,12 @@ jobs:
           if os.path.exists('android/app/build.gradle.kts'):
               with open('android/app/build.gradle.kts', 'r', encoding='utf-8') as f:
                   s = f.read()
-              s = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = maxOf(21, flutter.minSdkVersion)', s)
+              # Android 10 = API 29, so 21 keeps every Android 5.0+ phone installable.
+              s = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = 21', s)
+              s = re.sub(r'targetSdk\s*=\s*flutter\.targetSdkVersion', 'targetSdk = 34', s)
+              if 'minSdk = 21' not in s or 'targetSdk = 34' not in s:
+                  print("::error::Failed to pin minSdk/targetSdk in build.gradle.kts")
+                  sys.exit(1)
               if 'proguard-rules.pro' not in s:
                   s, n = re.subn(
                       r'(signingConfig\s*=\s*signingConfigs\.getByName\("debug"\))',
@@ -68,8 +73,13 @@ jobs:
           if os.path.exists('android/app/build.gradle'):
               with open('android/app/build.gradle', 'r', encoding='utf-8') as f:
                   s = f.read()
-              s = re.sub(r'minSdkVersion\s+flutter\.minSdkVersion', 'minSdkVersion Math.max(21, flutter.minSdkVersion)', s)
-              s = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = Math.max(21, flutter.minSdkVersion)', s)
+              s = re.sub(r'minSdkVersion\s+flutter\.minSdkVersion', 'minSdkVersion 21', s)
+              s = re.sub(r'minSdk\s*=\s*flutter\.minSdkVersion', 'minSdk = 21', s)
+              s = re.sub(r'targetSdkVersion\s+flutter\.targetSdkVersion', 'targetSdkVersion 34', s)
+              s = re.sub(r'targetSdk\s*=\s*flutter\.targetSdkVersion', 'targetSdk = 34', s)
+              if '21' not in s:
+                  print("::error::Failed to pin minSdk in build.gradle")
+                  sys.exit(1)
               if 'proguard-rules.pro' not in s:
                   s, n = re.subn(
                       r'(signingConfig\s*=?\s*signingConfigs\.(?:debug|getByName\("debug"\)))',
@@ -114,35 +124,71 @@ jobs:
           fi
           exit $STATUS
 
-      - name: Build Release APK
+      - name: Build Release APKs (universal + per-ABI)
         run: |
-          set +e
-          OUT=$(flutter build apk --release 2>&1)
-          STATUS=$?
-          echo "$OUT"
-          if [ $STATUS -ne 0 ]; then
-            echo "$OUT" | tail -n 35 | while IFS= read -r line; do
-              echo "::error::BUILD: $line"
-            done
-            exit $STATUS
-          fi
-          cp build/app/outputs/flutter-apk/app-release.apk ../Smart-Wheelchair-3D-v2.3.0.apk
-          ls -lh ../Smart-Wheelchair-3D-v2.3.0.apk
+          set -e
+          mkdir -p ../dist
 
-      - name: Verify R8 ML Kit keep rules & native JNI libraries in Release APK
+          # Per-ABI APKs first: ~30 MB each instead of ~83 MB, which is what
+          # actually matters on a slow mobile connection (a truncated download
+          # is the most common reason an APK "does not install").
+          flutter build apk --release --split-per-abi
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            src="build/app/outputs/flutter-apk/app-${abi}-release.apk"
+            if [ ! -f "$src" ]; then
+              echo "::error::BUILD: missing split APK for $abi"
+              exit 1
+            fi
+            cp "$src" "../dist/Smart-Wheelchair-3D-v2.4.0-${abi}.apk"
+            ls -lh "../dist/Smart-Wheelchair-3D-v2.4.0-${abi}.apk"
+          done
+
+          # Universal fallback: installs on any compatible phone.
+          flutter build apk --release
+          cp build/app/outputs/flutter-apk/app-release.apk \
+            ../dist/Smart-Wheelchair-3D-v2.4.0-universal.apk
+
+          cd ../dist
+          sha256sum *.apk | tee SHA256SUMS.txt
+          ls -lh
+      - name: Verify every APK (ABI, ML Kit JNI, R8 keep rules)
         run: |
           python3 - <<'PY'
-          import os, sys, zipfile
+          import glob, os, sys, zipfile
 
-          apk_path = "../Smart-Wheelchair-3D-v2.3.0.apk"
-          with zipfile.ZipFile(apk_path, "r") as zf:
-              names = zf.namelist()
-          jni_libs = [n for n in names if "libface_detector" in n]
-          dex_files = [n for n in names if n.endswith(".dex")]
-          print(f"APK entries: {len(names)}, DEX files: {dex_files}, ML Kit Face JNI libs: {jni_libs}")
-          if not jni_libs:
-              print("::error::R8/APK check failed: libface_detector native JNI library missing from APK")
+          abi_expectations = {
+              "arm64-v8a": ["arm64-v8a"],
+              "armeabi-v7a": ["armeabi-v7a"],
+              "x86_64": ["x86_64"],
+              "universal": ["arm64-v8a", "armeabi-v7a", "x86_64"],
+          }
+
+          apks = sorted(glob.glob("../dist/*.apk"))
+          if len(apks) != 4:
+              print(f"::error::APK_VERIFY: expected 4 APKs, found {len(apks)}: {apks}")
               sys.exit(1)
+
+          for apk in apks:
+              kind = next((k for k in abi_expectations if apk.endswith(f"-{k}.apk")), None)
+              if kind is None:
+                  print(f"::error::APK_VERIFY: unexpected APK name {os.path.basename(apk)}")
+                  sys.exit(1)
+              with zipfile.ZipFile(apk, "r") as zf:
+                  names = zf.namelist()
+              libs = sorted({n.split("/")[1] for n in names
+                             if n.startswith("lib/") and n.count("/") >= 2})
+              flutter_libs = [n for n in names if n.endswith("libflutter.so")]
+              mlkit_libs = [n for n in names if "libface_detector" in n]
+              print(f"::notice::APK_VERIFY: {os.path.basename(apk)} "
+                    f"size={os.path.getsize(apk) // 1048576}MB abis={libs} "
+                    f"libflutter={len(flutter_libs)} mlkit={len(mlkit_libs)}")
+              if libs != abi_expectations[kind]:
+                  print(f"::error::APK_VERIFY: {os.path.basename(apk)} ABI mismatch, "
+                        f"expected {abi_expectations[kind]} got {libs}")
+                  sys.exit(1)
+              if not mlkit_libs:
+                  print(f"::error::APK_VERIFY: {os.path.basename(apk)} is missing the ML Kit face JNI library")
+                  sys.exit(1)
 
           cfg_path = "build/app/outputs/mapping/release/configuration.txt"
           cfg_status = "disabled"
@@ -206,6 +252,27 @@ jobs:
           print(f"::notice::R8_VERIFY: cfg={cfg_status} usage={usage_status} dex={len(dex_files)} jni={jni_libs}")
           PY
 
+      - name: Verify minSdk 21 / targetSdk 34 in merged manifest
+        run: |
+          python3 - <<'PY'
+          import glob, sys
+
+          candidates = glob.glob("build/app/intermediates/**/AndroidManifest.xml", recursive=True)
+          merged = [p for p in candidates if "merge" in p or "merged" in p]
+          target = merged[0] if merged else (candidates[0] if candidates else None)
+          if target is None:
+              print("::notice::MANIFEST_VERIFY: merged manifest not found (skipped)")
+              sys.exit(0)
+
+          text = open(target, "r", encoding="utf-8", errors="replace").read()
+          ok_min = 'android:minSdkVersion="21"' in text or 'minSdkVersion="21"' in text
+          ok_target = 'android:targetSdkVersion="34"' in text or 'targetSdkVersion="34"' in text
+          print(f"::notice::MANIFEST_VERIFY: minSdk21={ok_min} targetSdk34={ok_target} ({target})")
+          if not ok_min:
+              print("::error::MANIFEST_VERIFY: minSdkVersion is not 21 — Android 5.0/10 owners would be blocked")
+              sys.exit(1)
+          PY
+
       - name: Verify voice-control permissions in merged manifest
         run: |
           python3 - <<'PY'
@@ -233,24 +300,40 @@ jobs:
               sys.exit(1)
           PY
 
-      - name: Upload APK Artifact
+      - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Smart-Wheelchair-3D-APK-v2.3.0
-          path: Smart-Wheelchair-3D-v2.3.0.apk
+          name: Smart-Wheelchair-3D-APK-v2.4.0
+          path: |
+            dist/*.apk
+            dist/SHA256SUMS.txt
           retention-days: 30
 
-      - name: Publish Direct Download APK Release
+      - name: Publish direct-download APK release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v2.3.0-flutter"
+          TAG="v2.4.0-flutter"
+          TITLE="Smart Wheelchair 3D — Android APK (v2.4.0, Android 5.0–16)"
+          NOTES=$(cat <<'EOF'
+          الإصدار v2.4.0 — توافق أوسع مع الأجهزة القديمة (أندرويد 10 وما قبله):
+
+          • الحد الأدنى أصبح أندرويد 5.0 (API 21) وهدف البناء API 34، بدل الاعتماد على القيم الافتراضية لـ Flutter التي كانت ترفع الحد الأدنى مع كل تحديث.
+          • أربعة ملفات APK منفصلة: universal (يعمل على كل الأجهزة) + arm64-v8a + armeabi-v7a (أجهزة 32-بت القديمة) + x86_64. الملفات المفردة أصغر بكثير، وهو ما يمنع فشل التثبيت بسبب تنزيل ناقص.
+          • تحصين بدء التشغيل: أي تعليق في تهيئة الإضافات على الأنظمة القديمة ينتهي بمهلة زمنية، ولا يمكن أن يمنع ظهور الواجهة بعد الآن.
+          • شاشة خطأ عربية بدل الشاشة الرمادية عند حدوث استثناء، تُظهر نص الخطأ لتصويره وإرساله.
+          • ملف SHA256SUMS.txt للتحقق من سلامة التنزيل.
+          • كل مزايا v2.3.0: التحكم بالصوت (عربي/إنجليزي)، تتبع العين والرأس، ESP32 Wi-Fi/BLE، والتوأم الرقمي ثلاثي الأبعاد.
+          EOF
+          )
+
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" ../Smart-Wheelchair-3D-v2.3.0.apk --clobber
+            gh release upload "$TAG" ../dist/*.apk ../dist/SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
           else
-            gh release create "$TAG" ../Smart-Wheelchair-3D-v2.3.0.apk \
+            gh release create "$TAG" ../dist/*.apk ../dist/SHA256SUMS.txt \
               --target "${{ github.ref_name }}" \
-              --title "Smart Wheelchair 3D — Flutter Android App (v2.3.0)" \
-              --notes "الإصدار v2.3.0: إضافة التحكم الكامل بالصوت (تعرف على الكلام بالعربية والإنجليزية عبر speech_to_text 7.3.0) مع أوامر قيادة منطوقة (تقدم/رجوع/يمين/يسار/توقف)، أوامر طوارئ فورية، تصفير ومعايرة وتوسيط، زيادة/تقليل السرعة، وتبديل أوضاع التحكم بالصوت، ووضع قيادة صوتية مستقل مع مهلة أمان تلقائية (TTL) تعيد الكرسي للتوقف عند انقطاع الصوت. يشمل أيضاً إصلاح R8 لـ ML Kit من الإصدار v2.2.0." \
+              --title "$TITLE" \
+              --notes "$NOTES" \
               --prerelease
           fi

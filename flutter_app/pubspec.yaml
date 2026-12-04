@@ -5,7 +5,7 @@ description: >-
   Native 60FPS 3D Anatomical Wireframe Head, Direct ESP32 Wi-Fi (HTTP/TCP) &
   Bluetooth BLE Control, and PC OpenCV Relay Sync.
 publish_to: 'none'
-version: 2.3.0+4
+version: 2.4.0+5
 
 environment:
   sdk: '>=3.4.0 <4.0.0'

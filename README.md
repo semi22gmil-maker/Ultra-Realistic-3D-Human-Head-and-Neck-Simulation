@@ -270,6 +270,8 @@ python wheelchair_control.py
 
 راجع التفاصيل الكاملة وخطوات البناء في [`flutter_app/README.md`](./flutter_app/README.md).
 
+📦 **حزمة المشروع المضغوطة:** [`releases/Smart-Wheelchair-3D-App-v2.4.0.zip`](./releases/Smart-Wheelchair-3D-App-v2.4.0.zip) — الشيفرة المصدرية الكاملة + دليل PDF + خطوات التثبيت، وحزمة APK واحدة على [صفحة الإصدار](https://github.com/semi22gmil-maker/Ultra-Realistic-3D-Human-Head-and-Neck-Simulation/releases/tag/v2.4.0-flutter).
+
 📄 **دليل الشرح الكامل (PDF عربي):** [`docs/Smart-Wheelchair-3D-App-Guide-AR.pdf`](./docs/Smart-Wheelchair-3D-App-Guide-AR.pdf) — يشرح فكرة التطبيق، والجهات المستفيدة منه، ومعمارية النظام، والمزايا، وطبقات الأمان، ونتائج الاختبار.
 
 لإعادة توليد الملف: `python3 docs/generate_app_guide_pdf.py` (يتطلب `fpdf2` و `arabic-reshaper` و `python-bidi`).

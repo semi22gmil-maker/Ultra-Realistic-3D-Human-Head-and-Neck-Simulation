@@ -154,6 +154,10 @@ jobs:
 
           cd ../dist
           sha256sum *.apk | tee SHA256SUMS.txt
+
+          # Single archive for sharing (WhatsApp/Telegram accept .zip, not .apk)
+          zip -q -9 Smart-Wheelchair-3D-v2.4.0-APKs.zip \
+            Smart-Wheelchair-3D-v2.4.0-*.apk SHA256SUMS.txt
           ls -lh
       - name: Verify every APK (ABI, ML Kit JNI, R8 keep rules)
         run: |
@@ -331,6 +335,7 @@ jobs:
           name: Smart-Wheelchair-3D-APK-v2.4.0
           path: |
             dist/*.apk
+            dist/*.zip
             dist/SHA256SUMS.txt
           retention-days: 30
 
@@ -353,10 +358,10 @@ jobs:
           )
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" ../dist/*.apk ../dist/SHA256SUMS.txt --clobber
+            gh release upload "$TAG" ../dist/*.apk ../dist/*.zip ../dist/SHA256SUMS.txt --clobber
             gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
           else
-            gh release create "$TAG" ../dist/*.apk ../dist/SHA256SUMS.txt \
+            gh release create "$TAG" ../dist/*.apk ../dist/*.zip ../dist/SHA256SUMS.txt \
               --target "${{ github.ref_name }}" \
               --title "$TITLE" \
               --notes "$NOTES" \

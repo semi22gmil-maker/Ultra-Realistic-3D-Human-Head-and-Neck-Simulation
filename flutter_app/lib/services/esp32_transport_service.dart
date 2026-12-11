@@ -392,8 +392,12 @@ class Esp32TransportService extends ChangeNotifier {
 
   /// Compute Differential Drive PWM & Safety Brake state from live MotionData
   void updateFromMotion(MotionData motion) {
+    // The biometric Deadman brake belongs to gaze/head modes. In voice mode the
+    // safety guarantee is the spoken-command TTL, so a closed eye (or an idle
+    // camera) must not fight the microphone.
     final isEyeClosed = !motion.eyeData.eyeOpen &&
-        motion.controlMode != WheelchairControlMode.headOnly;
+        motion.controlMode != WheelchairControlMode.headOnly &&
+        motion.controlMode != WheelchairControlMode.voiceOnly;
     final safetyEngaged = _emergencyStop || isEyeClosed;
 
     final safetyReason = _emergencyStop

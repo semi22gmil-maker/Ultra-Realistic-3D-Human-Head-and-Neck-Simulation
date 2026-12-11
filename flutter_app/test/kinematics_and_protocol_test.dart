@@ -1,9 +1,14 @@
+import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:smart_wheelchair_3d/models/esp32_config.dart';
 import 'package:smart_wheelchair_3d/models/head_mesh_model.dart';
 import 'package:smart_wheelchair_3d/models/motion_models.dart';
 import 'package:smart_wheelchair_3d/services/esp32_transport_service.dart';
 import 'package:smart_wheelchair_3d/services/head_kinematics_controller.dart';
+import 'package:smart_wheelchair_3d/models/voice_models.dart';
+import 'package:smart_wheelchair_3d/services/mlkit_eye_head_tracker.dart';
+import 'package:smart_wheelchair_3d/services/voice_command_parser.dart';
 
 void main() {
   group('HeadKinematicsController — Unified Sign Convention & Arbitration', () {
@@ -164,4 +169,322 @@ void main() {
       }
     });
   });
+
+  group('MlKitEyeHeadTracker — Android YUV_420_888 to NV21 & Rotation', () {
+    test('Converts padded 3-plane YUV_420_888 into tightly packed NV21', () {
+      // 4x2 image with padded yRowStride = 6 and semi-planar uvPixelStride = 2
+      final yBytes = Uint8List.fromList([
+        10, 20, 30, 40, 0, 0, // row 0 + 2 padding bytes
+        50, 60, 70, 80, 0, 0, // row 1 + 2 padding bytes
+      ]);
+      final uBytes = Uint8List.fromList([100, 99, 110, 99]); // stride=2 -> U=[100, 110]
+      final vBytes = Uint8List.fromList([200, 88, 210, 88]); // stride=2 -> V=[200, 210]
+
+      final nv21 = MlKitEyeHeadTracker.convertYuv420PlanesToNv21(
+        width: 4,
+        height: 2,
+        yBytes: yBytes,
+        yRowStride: 6,
+        yPixelStride: 1,
+        uBytes: uBytes,
+        uRowStride: 4,
+        uPixelStride: 2,
+        vBytes: vBytes,
+        vRowStride: 4,
+        vPixelStride: 2,
+      );
+
+      // Total NV21 = 4*2 Y + (4/2)*(2/2)*2 VU = 8 + 4 = 12 bytes
+      expect(nv21.length, 12);
+      expect(nv21.sublist(0, 8), [10, 20, 30, 40, 50, 60, 70, 80]);
+      // Interleaved V, U pairs
+      expect(nv21.sublist(8, 12), [200, 100, 210, 110]);
+    });
+
+    test('Maps upright ML Kit coordinates back to sensor coordinates accurately', () {
+      // Sensor 640x480 rotated 270° CW (front Android camera portrait)
+      expect(
+        MlKitEyeHeadTracker.unrotateToSensor(0, 0, 640, 480, 270),
+        (639, 0),
+      );
+      expect(
+        MlKitEyeHeadTracker.unrotateToSensor(0, 639, 640, 480, 270),
+        (0, 0),
+      );
+      expect(
+        MlKitEyeHeadTracker.unrotateToSensor(479, 639, 640, 480, 270),
+        (0, 479),
+      );
+      // 90° CW
+      expect(
+        MlKitEyeHeadTracker.unrotateToSensor(0, 0, 640, 480, 90),
+        (0, 479),
+      );
+    });
+
+    test('Default fusedHeadEye mode moves 3D head and eye gaze immediately', () {
+      final ctrl = HeadKinematicsController();
+      expect(ctrl.controlMode, WheelchairControlMode.fusedHeadEye);
+
+      ctrl.ingestTrackingData(
+        EyeTrackingData(
+          direction: WheelchairCommand.right,
+          command: WheelchairCommand.right,
+          eyeCommand: WheelchairCommand.right,
+          headCommand: WheelchairCommand.forward,
+          gazeX: 0.75,
+          gazeY: -0.1,
+          eyeOpen: true,
+          eyeOpenness: 92,
+          headPitch: 18.0,
+          headRoll: 8.0,
+          headYaw: 15.0,
+          source: ControlSource.mlKitCamera,
+          timestampMs: DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+
+      for (int i = 0; i < 40; i++) {
+        ctrl.stepAnimation(0.016);
+      }
+
+      expect(ctrl.motionData.pitch, greaterThan(10.0));
+      expect(ctrl.smoothGazeX, greaterThan(0.5));
+      expect(ctrl.motionData.command, WheelchairCommand.right);
+      ctrl.dispose();
+    });
+
+    test('Android R8 proguard-rules.pro preserves ML Kit ComponentRegistrars', () {
+      final file = File('android/app/proguard-rules.pro');
+      expect(file.existsSync(), isTrue);
+      final rules = file.readAsStringSync();
+      expect(rules, contains('com.google.firebase.components.ComponentRegistrar'));
+      expect(rules, contains('public <init>();'));
+      expect(rules, contains('-keep class com.google.mlkit.**'));
+      expect(rules, contains('-keep class com.google.android.gms.internal.mlkit_vision_face'));
+      expect(rules, contains('-keep class com.google_mlkit_commons.**'));
+      expect(rules, contains('-keep class com.google_mlkit_face_detection.**'));
+    });
+  });
+
+  group('VoiceCommandParser — Arabic & English phrase matching', () {
+    test('Arabic drive commands map to the correct wheelchair commands', () {
+      expect(
+        VoiceCommandParser.parse('تقدم للأمام')?.command,
+        WheelchairCommand.forward,
+      );
+      expect(
+        VoiceCommandParser.parse('إلى الأمام')?.command,
+        WheelchairCommand.forward,
+      );
+      expect(
+        VoiceCommandParser.parse('رجوع للخلف')?.command,
+        WheelchairCommand.backward,
+      );
+      expect(
+        VoiceCommandParser.parse('يسار')?.command,
+        WheelchairCommand.left,
+      );
+      expect(
+        VoiceCommandParser.parse('يمين')?.command,
+        WheelchairCommand.right,
+      );
+      expect(
+        VoiceCommandParser.parse('توقف')?.action,
+        VoiceActionType.stop,
+      );
+    });
+
+    test('Diacritics, tatweel and alef/haa variants are normalized away', () {
+      expect(VoiceCommandParser.normalize('أَمَام'), 'امام');
+      expect(VoiceCommandParser.normalize('تـقـدم'), 'تقدم');
+      expect(VoiceCommandParser.normalize('معايرة'), 'معايره');
+      expect(
+        VoiceCommandParser.parse('أَمَام')?.command,
+        WheelchairCommand.forward,
+      );
+    });
+
+    test('English drive commands work with the en_US locale', () {
+      expect(
+        VoiceCommandParser.parse('go forward')?.command,
+        WheelchairCommand.forward,
+      );
+      expect(
+        VoiceCommandParser.parse('stop')?.action,
+        VoiceActionType.stop,
+      );
+      expect(
+        VoiceCommandParser.parse('turn left')?.command,
+        WheelchairCommand.left,
+      );
+      expect(
+        VoiceCommandParser.parse('backward')?.command,
+        WheelchairCommand.backward,
+      );
+    });
+
+    test('Emergency commands beat plain stop and cancel is distinct', () {
+      expect(
+        VoiceCommandParser.parse('طوارئ')?.action,
+        VoiceActionType.emergencyStop,
+      );
+      expect(
+        VoiceCommandParser.parse('إلغاء الطوارئ')?.action,
+        VoiceActionType.emergencyClear,
+      );
+      expect(
+        VoiceCommandParser.parse('emergency')?.action,
+        VoiceActionType.emergencyStop,
+      );
+    });
+
+    test('Calibration, reset, speed and mode-switch phrases are supported', () {
+      expect(
+        VoiceCommandParser.parse('تصفير')?.action,
+        VoiceActionType.calibrate,
+      );
+      expect(
+        VoiceCommandParser.parse('توسيط')?.action,
+        VoiceActionType.reset,
+      );
+      expect(
+        VoiceCommandParser.parse('أسرع')?.action,
+        VoiceActionType.speedUp,
+      );
+      expect(
+        VoiceCommandParser.parse('أبطأ')?.action,
+        VoiceActionType.speedDown,
+      );
+      expect(
+        VoiceCommandParser.parse('وضع الصوت')?.mode,
+        WheelchairControlMode.voiceOnly,
+      );
+      expect(
+        VoiceCommandParser.parse('الوضع الهجين')?.mode,
+        WheelchairControlMode.fusedHeadEye,
+      );
+    });
+
+    test('Low confidence, wake-word gating and negation never actuate', () {
+      expect(
+        VoiceCommandParser.parse('تقدم', confidence: 0.2, minConfidence: 0.45),
+        isNull,
+      );
+      // -1 means the platform reported no confidence at all.
+      expect(
+        VoiceCommandParser.parse('تقدم', confidence: -1)?.command,
+        WheelchairCommand.forward,
+      );
+      expect(
+        VoiceCommandParser.parse('تقدم', requireWakeWord: true),
+        isNull,
+      );
+      expect(
+        VoiceCommandParser.parse('يا كرسي تقدم', requireWakeWord: true)?.command,
+        WheelchairCommand.forward,
+      );
+      expect(VoiceCommandParser.parse('لا توقف'), isNull);
+      expect(VoiceCommandParser.parse('الطقس جميل اليوم'), isNull);
+    });
+  });
+
+  group('Voice control — kinematics arbitration & safety timeout', () {
+    test('voice_only mode drives the chair and expires after the TTL', () {
+      final ctrl = HeadKinematicsController();
+      ctrl.setControlMode(WheelchairControlMode.voiceOnly);
+      final now = DateTime.now().millisecondsSinceEpoch;
+
+      ctrl.setVoiceCommand(
+        WheelchairCommand.forward,
+        ttlMs: 1500,
+        timestampMs: now,
+      );
+      expect(ctrl.motionData.command, WheelchairCommand.forward);
+      expect(ctrl.motionData.voiceActive, isTrue);
+      expect(ctrl.motionData.source, ControlSource.voice);
+
+      ctrl.stepAnimation(0.016);
+      expect(ctrl.motionData.command, WheelchairCommand.forward);
+
+      // Simulate a dropped microphone: the command is older than its TTL.
+      ctrl.setVoiceCommand(
+        WheelchairCommand.forward,
+        ttlMs: 1500,
+        timestampMs: now - 5000,
+      );
+      expect(ctrl.motionData.command, WheelchairCommand.stop);
+      expect(ctrl.motionData.voiceActive, isFalse);
+
+      ctrl.dispose();
+    });
+
+    test('spoken stop overrides eye/head control, drive does not hijack it', () {
+      final ctrl = HeadKinematicsController();
+      ctrl.setControlMode(WheelchairControlMode.fusedHeadEye);
+      ctrl.setManualHead(pitch: 22.0, roll: 0.0);
+      for (int i = 0; i < 60; i++) {
+        ctrl.stepAnimation(0.016);
+      }
+      expect(ctrl.motionData.command, WheelchairCommand.forward);
+
+      final now = DateTime.now().millisecondsSinceEpoch;
+      ctrl.setVoiceCommand(
+        WheelchairCommand.stop,
+        ttlMs: 1500,
+        timestampMs: now,
+      );
+      expect(ctrl.motionData.command, WheelchairCommand.stop);
+
+      ctrl.setVoiceCommand(
+        WheelchairCommand.left,
+        ttlMs: 1500,
+        timestampMs: now,
+      );
+      expect(ctrl.motionData.command, isNot(WheelchairCommand.left));
+
+      ctrl.dispose();
+    });
+
+    test('voice_only mode is parsed from the API value', () {
+      expect(
+        WheelchairControlMode.fromApi('voice_only'),
+        WheelchairControlMode.voiceOnly,
+      );
+    });
+
+    test('VoiceControlSettings survives a JSON round-trip', () {
+      const settings = VoiceControlSettings(
+        language: VoiceLanguage.english,
+        continuousListening: false,
+        requireWakeWord: true,
+        minConfidence: 0.62,
+        commandTtlMs: 2200,
+        onDeviceOnly: true,
+      );
+      final restored = VoiceControlSettings.fromJson(settings.toJson());
+      expect(restored.language, VoiceLanguage.english);
+      expect(restored.continuousListening, isFalse);
+      expect(restored.requireWakeWord, isTrue);
+      expect(restored.minConfidence, closeTo(0.62, 0.001));
+      expect(restored.commandTtlMs, 2200);
+      expect(restored.onDeviceOnly, isTrue);
+      expect(restored.wakeWords, VoiceControlSettings.defaultWakeWords);
+    });
+
+    test('Android & iOS declare the microphone / speech permissions', () {
+      final manifest =
+          File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+      expect(manifest, contains('android.permission.RECORD_AUDIO'));
+      expect(manifest, contains('android.speech.RecognitionService'));
+
+      final plist = File('ios/Runner/Info.plist').readAsStringSync();
+      expect(plist, contains('NSSpeechRecognitionUsageDescription'));
+      expect(plist, contains('NSMicrophoneUsageDescription'));
+
+      final pubspec = File('pubspec.yaml').readAsStringSync();
+      expect(pubspec, contains('speech_to_text'));
+    });
+  });
+
 }

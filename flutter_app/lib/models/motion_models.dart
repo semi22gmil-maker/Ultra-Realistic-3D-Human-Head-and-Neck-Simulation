@@ -34,12 +34,15 @@ enum WheelchairCommand {
 enum WheelchairControlMode {
   eyeOnly('eye_only', 'بؤبؤ العين فقط'),
   headOnly('head_only', 'حركة الرأس فقط'),
-  fusedHeadEye('fused_head_eye', 'هجين (رأس + عين)');
+  fusedHeadEye('fused_head_eye', 'هجين (رأس + عين)'),
+  voiceOnly('voice_only', 'الأوامر الصوتية فقط');
 
   const WheelchairControlMode(this.apiValue, this.arLabel);
 
   final String apiValue;
   final String arLabel;
+
+  bool get isVoiceDriven => this == WheelchairControlMode.voiceOnly;
 
   static WheelchairControlMode fromApi(String? value) {
     switch (value) {
@@ -47,6 +50,8 @@ enum WheelchairControlMode {
         return WheelchairControlMode.headOnly;
       case 'fused_head_eye':
         return WheelchairControlMode.fusedHeadEye;
+      case 'voice_only':
+        return WheelchairControlMode.voiceOnly;
       case 'eye_only':
       default:
         return WheelchairControlMode.eyeOnly;
@@ -58,7 +63,8 @@ enum ControlSource {
   manual('التحكم اليدوي'),
   mlKitCamera('كاميرا الهاتف (ML Kit AI)'),
   remotePython('سيرفر بايثون (OpenCV SSE)'),
-  autopilot('دورة الاختبار التلقائي');
+  autopilot('دورة الاختبار التلقائي'),
+  voice('التحكم الصوتي');
 
   const ControlSource(this.arLabel);
   final String arLabel;
@@ -174,6 +180,8 @@ class MotionData {
     this.command = WheelchairCommand.stop,
     this.headCommand = WheelchairCommand.stop,
     this.eyeCommand = WheelchairCommand.stop,
+    this.voiceCommand = WheelchairCommand.stop,
+    this.voiceActive = false,
     this.controlMode = WheelchairControlMode.eyeOnly,
     this.source = ControlSource.manual,
     required this.eyeData,
@@ -189,6 +197,8 @@ class MotionData {
   final WheelchairCommand command;
   final WheelchairCommand headCommand;
   final WheelchairCommand eyeCommand;
+  final WheelchairCommand voiceCommand;
+  final bool voiceActive;
   final WheelchairControlMode controlMode;
   final ControlSource source;
   final EyeTrackingData eyeData;

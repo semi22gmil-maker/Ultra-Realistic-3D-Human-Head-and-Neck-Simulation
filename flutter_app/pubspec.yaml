@@ -1,10 +1,11 @@
 name: smart_wheelchair_3d
 description: >-
   AI-Powered Smart Wheelchair Controller & 3D Digital Twin —
-  On-device ML Kit Eye & Head Tracking, Native 60FPS 3D Anatomical Wireframe Head,
-  Direct ESP32 Wi-Fi (HTTP/TCP) & Bluetooth BLE Control, and PC OpenCV Relay Sync.
+  On-device ML Kit Eye & Head Tracking, Arabic/English Voice Command Control,
+  Native 60FPS 3D Anatomical Wireframe Head, Direct ESP32 Wi-Fi (HTTP/TCP) &
+  Bluetooth BLE Control, and PC OpenCV Relay Sync.
 publish_to: 'none'
-version: 2.0.0+1
+version: 2.4.0+5
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -24,11 +25,15 @@ dependencies:
 
   # On-Device Camera & AI Face/Eye Tracking (Android & iOS)
   camera: ^0.11.0+2
-  google_mlkit_face_detection: ^0.12.0
+  google_mlkit_face_detection: ^0.13.1
   permission_handler: ^11.3.1
 
   # Bluetooth Low Energy (ESP32 BLE UART / HM-10)
   flutter_blue_plus: ^1.34.5
+
+  # On-Device Voice Commands (Arabic ar_SA + English en_US speech recognition)
+  # Pinned: 7.3.0 is the version whose SpeechListenOptions API is verified here.
+  speech_to_text: 7.3.0
 
   # Biometric HUD Typography (Cairo Arabic + JetBrains Mono)
   google_fonts: ^6.2.1

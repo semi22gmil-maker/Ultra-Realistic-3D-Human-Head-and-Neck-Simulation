@@ -263,11 +263,18 @@ python wheelchair_control.py
 يتضمن المستودع الآن نسخة هاتف ولوحي مطوّرة بالكامل باستخدام **Flutter (Android & iOS)** داخل المجلد `flutter_app/` وتعمل مع نفس البروتوكول والهاردوير:
 
 * 📱 **تتبع مباشر على الهاتف بدون حاسوب** عبر **Google ML Kit Face Detection** (تتبع زوايا الرأس + بؤبؤ العين + فرملة إغلاق العينين مع معاينة كاميرا عائمة PiP).
+* 🎙️ **تحكم كامل بالصوت** (عربي/إنجليزي) عبر `speech_to_text` 7.3.0: أوامر «تقدم/رجوع/يمين/يسار/توقف»، طوارئ فورية، تصفير وتوسيط، سرعة أعلى/أقل، وتبديل أوضاع التحكم، مع **مهلة أمان تلقائية** تعيد الكرسي للتوقف عند سكوت المستخدم أو انقطاع الصوت.
 * 🌐 **اتصال مباشر بمتحكم ESP32** عبر **Wi-Fi HTTP (80)** و **Wi-Fi TCP Socket فوري (81)** و **Bluetooth BLE** مع زر طوارئ **E-STOP** عائم.
 * 🔄 **مزامنة ثنائية الاتجاه مع سيرفر الحاسوب** عبر `GET /api/eye-tracking/stream` (SSE) و `POST /api/eye-tracking`.
 * 🎨 **محرك ثلاثي الأبعاد أصيل 60 FPS (`CustomPainter`)** يعرض المجسم التشريحي للرأس والرقبة والمقلتين وأشعة النظر بدون WebView.
 
 راجع التفاصيل الكاملة وخطوات البناء في [`flutter_app/README.md`](./flutter_app/README.md).
+
+📦 **حزمة المشروع المضغوطة:** [`releases/Smart-Wheelchair-3D-App-v2.4.0.zip`](./releases/Smart-Wheelchair-3D-App-v2.4.0.zip) — الشيفرة المصدرية الكاملة + دليل PDF + خطوات التثبيت، وحزمة APK واحدة على [صفحة الإصدار](https://github.com/semi22gmil-maker/Ultra-Realistic-3D-Human-Head-and-Neck-Simulation/releases/tag/v2.4.0-flutter).
+
+📄 **دليل الشرح الكامل (PDF عربي):** [`docs/Smart-Wheelchair-3D-App-Guide-AR.pdf`](./docs/Smart-Wheelchair-3D-App-Guide-AR.pdf) — يشرح فكرة التطبيق، والجهات المستفيدة منه، ومعمارية النظام، والمزايا، وطبقات الأمان، ونتائج الاختبار.
+
+لإعادة توليد الملف: `python3 docs/generate_app_guide_pdf.py` (يتطلب `fpdf2` و `arabic-reshaper` و `python-bidi`).
 
 <br/>
 

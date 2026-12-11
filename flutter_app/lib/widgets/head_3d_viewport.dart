@@ -768,9 +768,9 @@ class _AnatomicalHead3DPainter extends CustomPainter {
       ).createShader(Rect.fromCircle(center: scleraCenter, radius: screenR));
     canvas.drawCircle(scleraCenter, screenR, scleraPaint);
 
-    // 2. Compute 3D Gaze vector on eyeball cornea
-    final gazeYaw = smoothGazeX * 0.55;
-    final gazePitch = smoothGazeY * 0.45;
+    // 2. Compute 3D Gaze vector on eyeball cornea (vivid biometric deflection)
+    final gazeYaw = smoothGazeX * 0.72;
+    final gazePitch = smoothGazeY * 0.58;
     final gxLocal = math.sin(gazeYaw) * math.cos(gazePitch);
     final gyLocal = -math.sin(gazePitch);
     final gzLocal = math.cos(gazeYaw) * math.cos(gazePitch);

@@ -12,3 +12,6 @@ __pycache__/
 .venv/
 venv/
 
+
+# ملفات Google Drive الخام (مواد المصدر) — لا تُحفظ في المستودع
+google_drive/

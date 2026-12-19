@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { ThreeViewport } from './components/ThreeViewport';
 import { TelemetryPanel } from './components/TelemetryPanel';
 import { MotionControls } from './components/MotionControls';
@@ -9,6 +9,7 @@ import { EyeTrackingModal } from './components/EyeTrackingModal';
 import { Esp32ConfigModal } from './components/Esp32ConfigModal';
 import { OutboundDataModal } from './components/OutboundDataModal';
 import { OutboundDataView } from './components/OutboundDataView';
+import { BlackboxPanel } from './components/BlackboxPanel';
 import { headController } from './services/headController';
 import { serialController } from './services/serialController';
 import { eyeTrackingService } from './services/eyeTrackingService';
@@ -37,14 +38,18 @@ export default function App() {
 
   // Bottom Dock
   const [isDockCollapsed, setIsDockCollapsed] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<'telemetry' | 'controls' | 'tuning' | 'motors'>('telemetry');
+  const [activeTab, setActiveTab] = useState<'telemetry' | 'controls' | 'tuning' | 'motors' | 'blackbox'>('telemetry');
+  const [demoPose, setDemoPose] = useState<{ pitch: number; roll: number; yaw: number } | null>(null);
+  const demoVisualOnlyRef = useRef(false);
+  const handleDemoModeChange = useCallback((active: boolean) => { demoVisualOnlyRef.current = active; }, []);
 
   useEffect(() => {
     const unsubMotion = headController.subscribeMotion((data) => {
       setMotion(data);
       setSource(headController.getControlSource());
       setIsTestRunning(headController.isTestAnimationRunning());
-      esp32ConnectionService.updateMotion(data);
+      // Demo head poses are visual-only: never transmit them as motor commands.
+      if (!demoVisualOnlyRef.current) esp32ConnectionService.updateMotion(data);
     });
 
     const unsubSerial = serialController.subscribeState((state) => {
@@ -100,6 +105,7 @@ export default function App() {
       <div className="absolute inset-0 z-0">
         <ThreeViewport
           config={config}
+          demoPose={demoPose}
           onModelLoaded={(meta) => setModelMeta(meta)}
           onFpsUpdate={(val) => setFps(val)}
         />
@@ -332,6 +338,9 @@ export default function App() {
               >
                 <span>📤 أوامر المحركات الصادرة (ESP32)</span>
               </button>
+              <button onClick={() => setActiveTab('blackbox')} className={`px-3.5 py-1.5 rounded-lg text-xs font-bold ${activeTab === 'blackbox' ? 'bg-amber-950 text-amber-300 border border-amber-500' : 'text-zinc-400 hover:text-white'}`}>
+                📦 الصندوق الأسود
+              </button>
             </div>
 
             <div className="text-xs font-mono text-zinc-400 hidden sm:flex items-center gap-2">
@@ -354,6 +363,7 @@ export default function App() {
             {activeTab === 'motors' && (
               <OutboundDataView />
             )}
+            {activeTab === 'blackbox' && <BlackboxPanel onDemoModeChange={handleDemoModeChange} onDemoPose={setDemoPose} />}
 
             {activeTab === 'controls' && (
               <MotionControls

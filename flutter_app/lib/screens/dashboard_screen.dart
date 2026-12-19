@@ -13,6 +13,7 @@ import '../widgets/camera_pip_overlay.dart';
 import '../widgets/control_dock_sheet.dart';
 import '../widgets/head_3d_viewport.dart';
 import 'esp32_config_screen.dart';
+import 'blackbox_screen.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -149,6 +150,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
         return Scaffold(
           backgroundColor: AppColors.bgCanvas,
+          floatingActionButton: FloatingActionButton.extended(
+            heroTag: 'blackbox-open',
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => BlackboxScreen(host: context.read<Esp32TransportService>().config.wifiIp),
+            )),
+            icon: const Icon(Icons.receipt_long),
+            label: const Text('الصندوق الأسود'),
+          ),
           body: isWide
               ? Row(
                   children: [

@@ -38,6 +38,20 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <NetworkClient.h>
+#include <LittleFS.h>
+#include <time.h>
+
+void sendCorsHeaders();
+// Black box: bounded JSONL storage. No IMU/KY-033 is wired in this firmware; those
+// fields intentionally remain null/false rather than inventing sensor readings.
+static const char* BLACKBOX_FILE = "/blackbox.jsonl";
+static const char* BLACKBOX_PREV = "/blackbox.prev";
+static const size_t BLACKBOX_MAX_BYTES = 96 * 1024;
+static int64_t blackboxEpochMs = 0;
+static uint32_t blackboxEpochAtMs = 0;
+static bool blackboxReady = false;
+static const char* blackboxCurrentSource = "web";
+void logBlackboxEvent(const char* type, const char* source, const String& details, const char* state);
 
 // ========================================================================================
 // 1. إعدادات شبكة الـ Wi-Fi (عدّل اسم وشبكة الراوتر لديك أو استخدم نقطة اتصال الهاتف)
@@ -180,13 +194,15 @@ void processCommand(char cmd, int customLeftPwm = -1, int customRightPwm = -1) {
   cmd = toupper(cmd);
 
   if (cmd == 'E') {
-    toggleEmergency();
+    toggleEmergency(); // Apply the safety transition before any flash I/O.
+    logBlackboxEvent("safety", blackboxCurrentSource, "emergency toggle", "warn");
     return;
   }
 
   if (isEmergency && cmd != 'S') {
     Serial.println("⚠️ تحذير: الكرسي في وضع الطوارئ! اضغط الزر الأحمر D32 أو أرسل 'E' لفك الحظر.");
     stopMotors();
+    logBlackboxEvent("safety", blackboxCurrentSource, "command blocked by emergency state", "blocked");
     return;
   }
 
@@ -240,6 +256,7 @@ void processCommand(char cmd, int customLeftPwm = -1, int customRightPwm = -1) {
       stopMotors();
       break;
   }
+  if (changed) logBlackboxEvent("motion", blackboxCurrentSource, String("command=") + cmd, "ok");
 }
 
 // تبديل حالة الطوارئ (Emergency Toggle)
@@ -346,6 +363,7 @@ void pollTcpClientNonBlocking() {
     char ch = (char)activeTcpClient.read();
     if (ch == '\n' || ch == '\r') {
       if (tcpLineBuffer.length() > 0) {
+        blackboxCurrentSource = "app";
         parseIncomingPacket(tcpLineBuffer);
         tcpLineBuffer = "";
       }
@@ -364,6 +382,7 @@ void pollSerialNonBlocking() {
     char ch = (char)Serial.read();
     if (ch == '\n' || ch == '\r') {
       if (serialLineBuffer.length() > 0) {
+        blackboxCurrentSource = "eye";
         parseIncomingPacket(serialLineBuffer);
         serialLineBuffer = "";
       }
@@ -373,6 +392,75 @@ void pollSerialNonBlocking() {
       serialLineBuffer = "";
     }
   }
+}
+
+// ========================================================================================
+// Black box persistence and HTTP API
+// ========================================================================================
+String bbEscape(String value) {
+  value.replace("\\", "\\\\"); value.replace("\"", "\\\"");
+  value.replace("\n", " "); value.replace("\r", " ");
+  return value;
+}
+String bbTimestamp() {
+  if (blackboxEpochMs > 0) return String(blackboxEpochMs + (uint32_t)(millis() - blackboxEpochAtMs));
+  return String("null");
+}
+void logBlackboxEvent(const char* type, const char* source, const String& details, const char* state) {
+  if (!blackboxReady) return;
+  String row = "{\"timestamp_ms\":" + bbTimestamp() + ",\"millis\":" + String(millis()) +
+    ",\"type\":\"" + type + "\",\"source\":\"" + source + "\",\"details\":\"" + bbEscape(details) +
+    "\",\"state\":\"" + state + "\",\"command\":\"" + String(currentCommand) +
+    "\",\"left_pwm\":" + String(currentLeftPwm) + ",\"right_pwm\":" + String(currentRightPwm) +
+    ",\"pitch\":null,\"roll\":null,\"accel_x\":null,\"accel_y\":null,\"accel_z\":null,\"ky033\":null,\"location_source\":\"none\"}\n";
+  File f = LittleFS.open(BLACKBOX_FILE, FILE_APPEND);
+  if (!f) return;
+  if (f.size() + row.length() > BLACKBOX_MAX_BYTES) {
+    f.close(); LittleFS.remove(BLACKBOX_PREV);
+    if (!LittleFS.rename(BLACKBOX_FILE, BLACKBOX_PREV)) return;
+    f = LittleFS.open(BLACKBOX_FILE, FILE_WRITE);
+  }
+  if (f) { f.print(row); f.flush(); f.close(); }
+}
+void handleBlackbox() {
+  sendCorsHeaders();
+  String filter = server.hasArg("type") ? server.arg("type") : "";
+  String out = "["; bool first = true;
+  const char* paths[] = {BLACKBOX_PREV, BLACKBOX_FILE};
+  for (int p=0;p<2;p++) {
+    File f=LittleFS.open(paths[p], FILE_READ); if (!f) continue;
+    while (f.available()) {
+      String line=f.readStringUntil('\n'); line.trim();
+      if (!line.length() || line.charAt(line.length()-1) != '}' || (filter.length() && line.indexOf("\"type\":\""+filter+"\"")<0)) continue;
+      if (!first) out += ","; out += line; first=false;
+    }
+    f.close();
+  }
+  out += "]"; server.send(200,"application/json",out);
+}
+void handleBlackboxDownload() {
+  sendCorsHeaders();
+  bool csv = server.hasArg("format") && server.arg("format") == "csv";
+  String out = csv ? "json_record\n" : "";
+  const char* paths[] = {BLACKBOX_PREV, BLACKBOX_FILE};
+  for (int p=0;p<2;p++) {
+    File f=LittleFS.open(paths[p],FILE_READ); if (!f) continue;
+    while(f.available()) {
+      String line=f.readStringUntil('\n');
+      if (!line.length() || line.charAt(line.length()-1) != '}') continue;
+      if (!csv) out += line + "\n";
+      else { line.replace("\"", "\"\""); out += "\"" + line + "\"\n"; }
+    }
+    f.close();
+  }
+  server.sendHeader("Content-Disposition",csv?"attachment; filename=blackbox.csv":"attachment; filename=blackbox.jsonl");
+  server.send(200,csv?"text/csv":"application/x-ndjson",out);
+}
+void handleBlackboxClear() { sendCorsHeaders(); LittleFS.remove(BLACKBOX_FILE); LittleFS.remove(BLACKBOX_PREV); server.send(200,"application/json","{\"status\":\"ok\"}"); }
+void handleBlackboxTime() {
+  sendCorsHeaders(); String raw=server.hasArg("epoch_ms")?server.arg("epoch_ms"):server.arg("plain");
+  int64_t value=raw.toInt(); if (value < 1000000000000LL) { server.send(400,"application/json","{\"error\":\"epoch_ms required\"}"); return; }
+  blackboxEpochMs=value; blackboxEpochAtMs=millis(); logBlackboxEvent("system","web","clock synchronized","ok"); server.send(200,"application/json","{\"status\":\"ok\"}");
 }
 
 // ========================================================================================
@@ -421,6 +509,7 @@ void handleRoot() {
 }
 
 void handleCmd() {
+  blackboxCurrentSource = "web";
   if (server.hasArg("val")) {
     String val = server.arg("val");
     int lPwm = server.hasArg("l") ? server.arg("l").toInt() : -1;
@@ -545,6 +634,16 @@ void setup() {
   server.on("/cmd", HTTP_OPTIONS, handleOptions);
   server.on("/status", HTTP_GET, handleStatus);
   server.on("/status", HTTP_OPTIONS, handleOptions);
+  server.on("/api/blackbox", HTTP_GET, handleBlackbox);
+  server.on("/api/blackbox", HTTP_OPTIONS, handleOptions);
+  server.on("/api/blackbox/download", HTTP_GET, handleBlackboxDownload);
+  server.on("/api/blackbox/clear", HTTP_POST, handleBlackboxClear);
+  server.on("/api/blackbox/clear", HTTP_OPTIONS, handleOptions);
+  server.on("/api/blackbox/time", HTTP_POST, handleBlackboxTime);
+  server.on("/api/blackbox/time", HTTP_OPTIONS, handleOptions);
+  blackboxReady = LittleFS.begin(false);
+  if (blackboxReady) logBlackboxEvent("system", "sensor", "firmware boot", "ok");
+  else Serial.println("[Blackbox] LittleFS unavailable; logging disabled without formatting existing data.");
   server.begin();
   Serial.println(">> ✅ خادم الويب HTTP (Port 80) يعمل الآن.");
 

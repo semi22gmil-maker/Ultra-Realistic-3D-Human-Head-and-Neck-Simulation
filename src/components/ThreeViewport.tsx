@@ -9,12 +9,14 @@ import { MotionData, SimulationConfig, ModelMetadata } from '../types';
 interface ThreeViewportProps {
   onModelLoaded?: (meta: ModelMetadata) => void;
   config: SimulationConfig;
+  demoPose?: { pitch: number; roll: number; yaw: number } | null;
   onFpsUpdate?: (fps: number) => void;
 }
 
 export const ThreeViewport: React.FC<ThreeViewportProps> = ({
   onModelLoaded,
   config,
+  demoPose = null,
   onFpsUpdate
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -54,6 +56,8 @@ export const ThreeViewport: React.FC<ThreeViewportProps> = ({
   // Store config in ref so animation loop always has latest without re-subscribing
   const configRef = useRef(config);
   configRef.current = config;
+  const demoPoseRef = useRef(demoPose);
+  demoPoseRef.current = demoPose;
 
   useEffect(() => {
     if (!containerRef.current || !canvasRef.current) return;
@@ -193,7 +197,8 @@ export const ThreeViewport: React.FC<ThreeViewportProps> = ({
       }
 
       // Update motion angles via head controller
-      const { pitch, roll, yaw } = headController.update(delta);
+      const controllerPose = headController.update(delta);
+      const { pitch, roll, yaw } = demoPoseRef.current ?? controllerPose;
 
       // Apply rotations to bone hierarchy / articulated head
       applyAnatomicalRotation(pitch, roll, yaw);
